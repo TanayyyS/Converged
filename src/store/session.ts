@@ -44,6 +44,9 @@ export type KeeperSnapshot = {
 
 export type SessionState = {
   stage: Stage;
+  waveIndex: number;
+  skipMotion: boolean;
+  pendingFiles: File[];
   phase: Phase;
   collectionName: string;
   photos: Record<string, PhotoMeta>;
@@ -159,6 +162,9 @@ function applyKeeperSnapshot(
 
 export const useSession = create<SessionState>((set) => ({
   stage: 'landing',
+  waveIndex: 0,
+  skipMotion: false,
+  pendingFiles: [],
   phase: 'idle',
   collectionName: 'My collection',
   photos: {},
@@ -203,6 +209,9 @@ export const useSession = create<SessionState>((set) => ({
   reset: () =>
     set({
       stage: 'landing',
+      waveIndex: 0,
+      skipMotion: false,
+      pendingFiles: [],
       phase: 'idle',
       collectionName: 'My collection',
       photos: {},
@@ -219,6 +228,9 @@ export const useSession = create<SessionState>((set) => ({
       landingTick: 0,
       progress: { ...EMPTY_PROGRESS },
       importing: false,
+      modelState: 'idle',
+      modelProgress: 0,
+      modelError: null,
       activeFolderId: null,
       toasts: [],
       exportState: { active: false, done: 0, total: 0, label: '', error: null },
@@ -286,7 +298,9 @@ export const useSession = create<SessionState>((set) => ({
         folders: cloneFolders(prev),
         past: s.past.slice(0, -1),
         future: [current, ...s.future].slice(0, 30),
-        ...(prevDup ? { duplicates: cloneDuplicates(prevDup.duplicates), photos: applyKeeperSnapshot(s.photos, prevDup) } : {}),
+        ...(prevDup
+          ? { duplicates: cloneDuplicates(prevDup.duplicates), photos: applyKeeperSnapshot(s.photos, prevDup) }
+          : {}),
         pastDup: prevDup ? s.pastDup.slice(0, -1) : s.pastDup,
         futureDup: prevDup ? [keeperSnapshot(s), ...s.futureDup].slice(0, 30) : s.futureDup,
       };
@@ -301,7 +315,9 @@ export const useSession = create<SessionState>((set) => ({
         folders: cloneFolders(next),
         past: [...s.past, current],
         future: s.future.slice(1),
-        ...(nextDup ? { duplicates: cloneDuplicates(nextDup.duplicates), photos: applyKeeperSnapshot(s.photos, nextDup) } : {}),
+        ...(nextDup
+          ? { duplicates: cloneDuplicates(nextDup.duplicates), photos: applyKeeperSnapshot(s.photos, nextDup) }
+          : {}),
         pastDup: nextDup ? [...s.pastDup, keeperSnapshot(s)].slice(-30) : s.pastDup,
         futureDup: nextDup ? s.futureDup.slice(1) : s.futureDup,
       };
@@ -328,7 +344,9 @@ export const useSession = create<SessionState>((set) => ({
       }
       for (const id of s.photoOrder) {
         const patch = patches[id];
-        patches[id] = patch ? { ...patch, isDuplicateCopy: copyIds.has(id) } : { isDuplicateCopy: false, duplicateGroupId: undefined };
+        patches[id] = patch
+          ? { ...patch, isDuplicateCopy: copyIds.has(id) }
+          : { isDuplicateCopy: false, duplicateGroupId: undefined };
       }
       const photos = { ...s.photos };
       for (const [id, patch] of Object.entries(patches)) if (photos[id]) photos[id] = { ...photos[id], ...patch };
@@ -336,7 +354,9 @@ export const useSession = create<SessionState>((set) => ({
     }),
   setSimilarGroups: (similarGroups) => set({ similarGroups }),
   setExcludedFromGroup: (groupId, excluded) =>
-    set((s) => ({ similarGroups: s.similarGroups.map((g) => (g.id === groupId ? { ...g, excludedIds: excluded } : g)) })),
+    set((s) => ({
+      similarGroups: s.similarGroups.map((g) => (g.id === groupId ? { ...g, excludedIds: excluded } : g)),
+    })),
   setDuplicateKeeper: (groupId, keepId) =>
     set((s) => {
       const group = s.duplicates.find((g) => g.id === groupId);
@@ -353,7 +373,7 @@ export const useSession = create<SessionState>((set) => ({
       }));
       const dupIdx = folders.findIndex((f) => f.kind === 'duplicates');
       if (dupIdx >= 0) {
-        folders[dupIdx] = { ...folders[dupIdx], photoIds: [...copies] };
+        folders[dupIdx] = { ...folders[dupIdx], photoIds: [...folders[dupIdx].photoIds, ...copies] };
       } else if (copies.length > 0) {
         folders.push({
           id: 'f_duplicates_duplicates',
@@ -364,7 +384,17 @@ export const useSession = create<SessionState>((set) => ({
           hint: 'Byte-identical copies · excluded from export by default',
         });
       }
-      if (keeper.category) {
+      // Keep the user's chosen folder and nesting even after a rename or merge.
+      const previous = s.folders.find((f) => f.kind !== 'duplicates' && f.photoIds.includes(group.keepId));
+      const restored = folders.find((f) => f.id === previous?.id);
+      if (previous && restored) {
+        restored.photoIds.splice(previous.photoIds.indexOf(group.keepId), 0, keepId);
+        if (restored.coverId === group.keepId) restored.coverId = keepId;
+        if (restored.subfolders?.[group.keepId]) {
+          restored.subfolders[keepId] = restored.subfolders[group.keepId];
+          delete restored.subfolders[group.keepId];
+        }
+      } else if (keeper.category) {
         const targetList = buildFolders({
           photos: [{ ...keeper, status: 'analysed', isDuplicateCopy: false }],
           prefs: s.prefs,
@@ -380,7 +410,11 @@ export const useSession = create<SessionState>((set) => ({
               existing.subfolders = { ...(existing.subfolders ?? {}), [keepId]: target.subfolders[keepId] };
             }
           } else {
-            const created: Folder = { ...target, id: `f_${target.kind}_${Date.now().toString(36)}`, createdAt: Date.now() };
+            const created: Folder = {
+              ...target,
+              id: `f_${target.kind}_${Date.now().toString(36)}`,
+              createdAt: Date.now(),
+            };
             const insertAt = folders.findIndex((f) => f.kind === 'duplicates' || f.title === 'Needs Review');
             if (insertAt >= 0) folders.splice(insertAt, 0, created);
             else folders.push(created);
@@ -415,9 +449,12 @@ export const useSession = create<SessionState>((set) => ({
     const id = toast.id ?? `toast_${++toastSeq}`;
     set((s) => ({ toasts: [...s.toasts.slice(-3), { ...toast, id }] }));
     if (typeof window !== 'undefined') {
-      window.setTimeout(() => {
-        useSession.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
-      }, toast.tone === 'error' ? 8000 : 4600);
+      window.setTimeout(
+        () => {
+          useSession.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+        },
+        toast.tone === 'error' ? 8000 : 4600,
+      );
     }
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),

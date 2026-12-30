@@ -23,6 +23,7 @@ export class ClassifierClient {
   private pending = new Map<string, { resolve: (v: Float32Array) => void; reject: (e: Error) => void }>();
   private startPromise: Promise<boolean> | null = null;
   private ready = false;
+  private stopLoading?: () => void;
   private dead = false;
   private seq = 0;
   private handlers: ClassifierHandlers = {};
@@ -45,6 +46,7 @@ export class ClassifierClient {
         resolve(ok);
       };
 
+      this.stopLoading = () => done(false);
       try {
         this.worker = new Worker(new URL('../../workers/classifier.worker.ts', import.meta.url), { type: 'module' });
       } catch (err) {
@@ -135,6 +137,8 @@ export class ClassifierClient {
   }
 
   dispose(): void {
+    this.handlers = {};
+    this.stopLoading?.();
     this.worker?.terminate();
     this.worker = null;
     this.ready = false;

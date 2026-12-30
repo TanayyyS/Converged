@@ -14,17 +14,21 @@ import { ClassifierClient } from '@/features/classification/client';
 import { classifyPhoto } from '@/features/classification/classify';
 import { screenshotLikelihood } from '@/features/classification/heuristics';
 import { analyseFiles, type ImageAnalysisResult } from '@/features/import/analysis';
-import {
-  SIMILARITY_DEFAULTS,
-  buildDuplicateGroups,
-  buildSimilarGroups,
-} from '@/features/duplicates/similarity';
+import { SIMILARITY_DEFAULTS, buildDuplicateGroups, buildSimilarGroups } from '@/features/duplicates/similarity';
 import { buildFolders } from '@/features/sorting/folders';
 import { useSession } from '@/store/session';
 import type { CategoryId, Folder, Phase, PhotoMeta } from '@/types/photo';
 import { uid } from '@/utilities/format';
 
-const ACTIVE_PHASES: Phase[] = ['importing', 'preparing', 'orbiting', 'absorbing', 'analysing', 'classifying', 'distributing'];
+const ACTIVE_PHASES: Phase[] = [
+  'importing',
+  'preparing',
+  'orbiting',
+  'absorbing',
+  'analysing',
+  'classifying',
+  'distributing',
+];
 
 let importAbort: AbortController | null = null;
 let sortAbort: AbortController | null = null;
@@ -32,31 +36,17 @@ let classifier: ClassifierClient | null = null;
 let modelLoad: Promise<boolean> | null = null;
 let absorbedWaiter: (() => void) | null = null;
 let distributedWaiter: (() => void) | null = null;
-let timers: number[] = [];
+
 let lastPhaseAt = 0;
 
 export function isActivePhase(phase: Phase): boolean {
   return ACTIVE_PHASES.includes(phase);
 }
 
-function clearTimers(): void {
-  for (const t of timers) window.clearTimeout(t);
-  timers = [];
-}
-
-function wait(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve) => {
-    const started = performance.now();
-    const tick = () => {
-      if (signal?.aborted || performance.now() - started >= ms) {
-        resolve();
-        return;
-      }
-      timers.push(window.setTimeout(tick, Math.min(60, Math.max(4, ms - (performance.now() - started)))));
-    };
-    timers.push(window.setTimeout(tick, ms));
-  });
+export function skipAnimation() {
+  useSession.setState({ skipMotion: true });
+  notifyAbsorbed();
+  notifyDistributed();
 }
 
 function waitForHandshake(kind: 'absorbed' | 'distributed', timeoutMs: number): Promise<void> {
@@ -88,7 +78,7 @@ export function notifyDistributed(): void {
 
 function cinematicActive(): boolean {
   const s = useSession.getState();
-  return s.animate && !s.reducedMotion && s.sceneAvailable;
+  return !s.skipMotion && s.animate && !s.reducedMotion && s.sceneAvailable;
 }
 
 function guessCollectionName(files: File[]): string {
@@ -115,7 +105,7 @@ function applyAnalysis(id: string, result: ImageAnalysisResult): void {
     store.patchPhoto(id, { status: 'failed', error: result.message });
     return;
   }
-  const thumbUrl = URL.createObjectURL(result.thumbBlob);
+  const thumbUrl = URL.createObjectURL(result.previewBlob);
   const signals = {
     width: result.width,
     height: result.height,
@@ -147,13 +137,30 @@ function applyAnalysis(id: string, result: ImageAnalysisResult): void {
  * With `autoStart` (or when re-sorting an existing organised session) the
  * gravitational sort begins as soon as the import completes.
  */
-export async function importFiles(files: File[], opts: { demo?: boolean; autoStart?: boolean } = {}): Promise<void> {
+export async function importFiles(
+  files: File[],
+  opts: { demo?: boolean; autoStart?: boolean; confirmed?: boolean } = {},
+): Promise<void> {
   if (files.length === 0) return;
   const current = useSession.getState();
-  if (isActivePhase(current.phase)) {
-    current.pushToast({ tone: 'info', title: 'One moment', detail: 'Finish or cancel the current sort before adding more photos.' });
+  if (current.phase === 'exporting' || (opts.demo && current.photoOrder.length)) return;
+  if (
+    !opts.confirmed &&
+    !opts.demo &&
+    (current.demoLoaded || current.past.length > 0 || current.similarGroups.some((g) => g.excludedIds.length))
+  ) {
+    useSession.setState({ pendingFiles: files });
     return;
   }
+  if (isActivePhase(current.phase)) {
+    current.pushToast({
+      tone: 'info',
+      title: 'One moment',
+      detail: 'Finish or cancel the current sort before adding more photos.',
+    });
+    return;
+  }
+  useSession.setState({ skipMotion: false });
   const hadResults = current.folders.length > 0;
   if (hadResults) {
     current.pushToast({
@@ -185,6 +192,7 @@ export async function importFiles(files: File[], opts: { demo?: boolean; autoSta
 
   useSession.setState({
     stage: 'workspace',
+    demoLoaded: Boolean(opts.demo),
     phase: 'importing',
     error: null,
     activeFolderId: null,
@@ -227,13 +235,11 @@ export async function importFiles(files: File[], opts: { demo?: boolean; autoSta
           applyAnalysis(id, result);
           if (!result.ok) failedCount++;
           doneCount++;
-          const msg =
-            result.ok || result.code !== 'unsupported' ? 'Reading your photos on this device' : 'Reading your photos on this device';
           useSession.getState().setProgress({
-            total,
+            total: fresh.length,
             analysed: doneCount - failedCount,
             failed: failedCount,
-            message: msg,
+            message: 'Reading your photos',
             ratio: fresh.length ? doneCount / fresh.length : 1,
           });
         },
@@ -244,11 +250,29 @@ export async function importFiles(files: File[], opts: { demo?: boolean; autoSta
   }
 
   if (signal.aborted) {
-    // Cancelled by the user: release the active phase so the workspace is usable again.
-    const cur = useSession.getState();
-    cur.setImporting(false);
-    cur.setPhase(cur.folders.length > 0 ? 'complete' : 'idle');
-    cur.setProgress({ message: '', ratio: 0 });
+    // Roll back only this import. A newer session may already be running.
+    if (signal !== importAbort?.signal) return;
+    const live = useSession.getState();
+    for (const p of fresh) {
+      const url = live.photos[p.id]?.thumbUrl;
+      if (url) URL.revokeObjectURL(url);
+    }
+    useSession.setState({
+      photos: current.photos,
+      photoOrder: current.photoOrder,
+      folders: current.folders,
+      phase: current.phase,
+      stage: current.stage,
+      importing: false,
+      demoLoaded: current.demoLoaded,
+      past: current.past,
+      future: current.future,
+      pastDup: current.pastDup,
+      futureDup: current.futureDup,
+      duplicates: current.duplicates,
+      similarGroups: current.similarGroups,
+      progress: current.progress,
+    });
     return;
   }
 
@@ -258,7 +282,7 @@ export async function importFiles(files: File[], opts: { demo?: boolean; autoSta
   store.setPerformance({ analysisMs: performance.now() - t0 });
 
   const all = store.photoOrder.map((id) => store.photos[id]).filter(Boolean);
-  const ready = all.filter((p) => p.status === 'ready');
+  const ready = all.filter((p) => p.status === 'ready' || p.status === 'analysed');
   const failed = all.filter((p) => p.status === 'failed');
   store.setProgress({ total: all.length, analysed: ready.length, failed: failed.length, message: '', ratio: 1 });
 
@@ -268,9 +292,7 @@ export async function importFiles(files: File[], opts: { demo?: boolean; autoSta
       tone: 'warning',
       title: `${failed.length} ${failed.length === 1 ? 'file was' : 'files were'} skipped`,
       detail:
-        unsupported.length > 0
-          ? unsupported[0].error
-          : `${failed[0].name}: ${failed[0].error ?? 'could not be read'}`,
+        unsupported.length > 0 ? unsupported[0].error : `${failed[0].name}: ${failed[0].error ?? 'could not be read'}`,
     });
   }
 
@@ -285,6 +307,19 @@ export async function importFiles(files: File[], opts: { demo?: boolean; autoSta
     return;
   }
 
+  if (hadResults && !fresh.some((p) => store.photos[p.id]?.status === 'ready')) {
+    useSession.setState({
+      phase: 'complete',
+      folders: current.folders,
+      past: current.past,
+      future: current.future,
+      pastDup: current.pastDup,
+      futureDup: current.futureDup,
+      duplicates: current.duplicates,
+      similarGroups: current.similarGroups,
+    });
+    return;
+  }
   if (opts.autoStart || hadResults) {
     await startSorting();
   } else {
@@ -313,7 +348,11 @@ function ensureModel(): Promise<boolean> {
       },
     })
     .then((ok) => {
-      if (!ok) modelLoad = null;
+      if (!ok && classifier === client) {
+        client.dispose();
+        classifier = null;
+        modelLoad = null;
+      }
       return ok;
     })
     .catch(() => {
@@ -345,10 +384,12 @@ async function runProcessing(signal: AbortSignal): Promise<ProcessingResult> {
 
   // 2 — on-device CLIP embeddings
   store.setProgress({ message: 'Starting the on-device vision model', ratio: 0 });
+  const classStart = performance.now();
   const modelOk = await ensureModel();
   if (signal.aborted) return { ok: false, engine: null, folders: [] };
 
   const embeddings = new Map<string, Float32Array>();
+  const byHash = new Map<string, Float32Array>();
   let engine: 'clip' | 'heuristic' = 'heuristic';
   if (modelOk && classifier) {
     engine = 'clip';
@@ -359,24 +400,28 @@ async function runProcessing(signal: AbortSignal): Promise<ProcessingResult> {
       const photo = useSession.getState().photos[id];
       if (!photo?.thumbBlob) continue;
       try {
-        const emb = await classifier.embed(photo.thumbBlob);
+        const emb =
+          photo.embedding ??
+          (photo.sha256 ? byHash.get(photo.sha256) : undefined) ??
+          (await classifier.embed(photo.thumbBlob));
+        if (signal.aborted) break;
         embeddings.set(id, emb);
-        useSession.getState().patchPhoto(id, { embedding: emb });
+        if (photo.sha256) byHash.set(photo.sha256, emb);
       } catch {
         // A single failed inference simply routes that photo through heuristics.
       }
+      if (signal.aborted) break;
       done++;
       useSession.getState().setProgress({
         message: 'Recognising scenes on this device',
         ratio: ids.length ? done / ids.length : 1,
-        classified: embeddings.size,
+        classified: done,
       });
     }
     if (embeddings.size === 0) engine = 'heuristic';
   }
   if (signal.aborted) return { ok: false, engine, folders: [] };
 
-  const classStart = performance.now();
   // 3 — classification + routing decisions (pure, instant)
   useSession.getState().setProgress({ message: 'Labelling scenes and uncertain results' });
   const patches: Record<string, Partial<PhotoMeta>> = {};
@@ -392,6 +437,7 @@ async function runProcessing(signal: AbortSignal): Promise<ProcessingResult> {
     };
     const result = classifyPhoto({ embedding: embeddings.get(p.id) ?? null, signals });
     patches[p.id] = {
+      embedding: embeddings.get(p.id),
       category: result.primary,
       categoryResult: result,
       tags: result.tags as CategoryId[],
@@ -426,17 +472,19 @@ async function runProcessing(signal: AbortSignal): Promise<ProcessingResult> {
 export async function startSorting(): Promise<void> {
   const s = useSession.getState();
   if (isActivePhase(s.phase)) return;
-  const ready = s.photoOrder.map((id) => s.photos[id]).filter((p) => p && (p.status === 'ready' || p.status === 'analysed'));
+  const ready = s.photoOrder
+    .map((id) => s.photos[id])
+    .filter((p) => p && (p.status === 'ready' || p.status === 'analysed'));
   if (ready.length === 0) {
     s.pushToast({ tone: 'warning', title: 'Nothing to sort yet', detail: 'Add a few photographs first.' });
     return;
   }
-  clearTimers();
+
   sortAbort?.abort();
   sortAbort = new AbortController();
   const signal = sortAbort.signal;
 
-  const rendering = cinematicActive();
+  useSession.setState({ waveIndex: 0 });
   const start = performance.now();
   lastPhaseAt = Date.now();
   useSession.getState().resetLanding();
@@ -449,38 +497,15 @@ export async function startSorting(): Promise<void> {
     message: 'Preparing your photos',
     ratio: 0,
   });
-  useSession.getState().setPhase(rendering ? 'preparing' : 'orbiting');
 
-  const awakeMs = rendering ? 560 : 0;
-  if (rendering) {
-    timers.push(
-      window.setTimeout(() => {
-        if (signal.aborted) return;
-        if (useSession.getState().phase !== 'preparing') return;
-        useSession.getState().setPhase('orbiting');
-        sound.arrival();
-        sound.orbit(0.4);
-      }, awakeMs),
-    );
-  } else {
-    sound.arrival();
-  }
-
-  // Minimum cinematic time before absorption: awakening + arrival + at least
-  // one visible orbital sweep. Processing may take longer; the orbit then
-  // continues and real progress messages are shown until it finishes.
-  const minimumCinematic = rendering ? 4300 : 0;
-
-  const processingPromise = runProcessing(signal).catch((err: unknown) => {
+  useSession.getState().setPhase('orbiting');
+  sound.arrival();
+  if (cinematicActive()) sound.orbit(0.4);
+  const result = await runProcessing(signal).catch((err: unknown) => {
     const message = err instanceof Error ? err.message : 'Unknown processing error';
-    useSession.getState().setError(message);
+    if (!signal.aborted) useSession.getState().setError(message);
     return { ok: false, engine: null, folders: [] } as ProcessingResult;
   });
-
-  const [result] = await Promise.all([
-    processingPromise,
-    rendering ? wait(Math.max(0, minimumCinematic - (performance.now() - start)), signal) : Promise.resolve(),
-  ]);
 
   if (signal.aborted) return;
   if (!result.ok) {
@@ -494,46 +519,46 @@ export async function startSorting(): Promise<void> {
     return;
   }
 
-  if (rendering) {
+  if (cinematicActive()) {
     sound.orbit(0.85);
     useSession.getState().setPhase('absorbing');
     sound.setEnergy(1);
     await waitForHandshake('absorbed', 3200);
     if (signal.aborted) return;
+  }
+  if (cinematicActive()) {
     useSession.getState().setPhase('distributing');
     sound.setEnergy(0.55);
-    await waitForHandshake('distributed', 9000);
+    await waitForHandshake('distributed', 9400);
     if (signal.aborted) return;
   }
 
-  finishSorting(start, rendering);
+  finishSorting(start);
 }
 
-function finishSorting(start: number, rendered: boolean): void {
+function finishSorting(start: number): void {
   const s = useSession.getState();
+  useSession.setState({ skipMotion: false });
   s.setPhase('complete');
   s.setTimestamps(start, Date.now());
   s.setPerformance({ totalMs: performance.now() - start });
   s.setProgress({ message: '', ratio: 1 });
   sound.setEnergy(0.1);
   sound.complete();
-  const folders = s.folders.length;
-  const photos = s.photoOrder.filter((id) => s.photos[id]?.status === 'analysed').length;
-  if (!rendered) {
-    s.pushToast({ tone: 'success', title: 'Sorted', detail: `${photos} photos are ready in ${folders} folders.` });
-  }
 }
 
 /** Stops processing safely; imported photos and thumbnails are kept. */
 export function cancelSorting(): void {
   if (!isActivePhase(useSession.getState().phase)) return;
+  useSession.setState({ skipMotion: false });
   sortAbort?.abort();
   absorbedWaiter?.();
   distributedWaiter?.();
   absorbedWaiter = null;
   distributedWaiter = null;
-  clearTimers();
+
   const s = useSession.getState();
+  useSession.setState({ folders: [], waveIndex: 0 });
   s.setPhase('idle');
   s.setProgress({ message: '', ratio: 0 });
   s.setError(null);
@@ -550,7 +575,9 @@ export function cancelImport(): void {
 export async function reorganise(): Promise<void> {
   const s = useSession.getState();
   if (isActivePhase(s.phase)) return;
-  const labelled = s.photoOrder.map((id) => s.photos[id]).filter((p): p is PhotoMeta => Boolean(p && p.status === 'analysed'));
+  const labelled = s.photoOrder
+    .map((id) => s.photos[id])
+    .filter((p): p is PhotoMeta => Boolean(p && p.status === 'analysed'));
   if (labelled.length === 0) return;
   const dupGroups = s.prefs.detectExactDuplicates ? buildDuplicateGroups(labelled) : [];
   s.setDuplicates(dupGroups);
@@ -564,7 +591,11 @@ export async function reorganise(): Promise<void> {
   });
   s.setFolders(folders);
   s.resetLanding();
-  s.pushToast({ tone: 'success', title: 'Folders rebuilt', detail: `${folders.length} folders from ${labelled.length} photos.` });
+  s.pushToast({
+    tone: 'success',
+    title: 'Folders rebuilt',
+    detail: `${folders.length} folders from ${labelled.length} photos.`,
+  });
   sound.land(0);
 }
 
@@ -593,7 +624,13 @@ const DEMO_NAMES = [
   'sunset-01.jpg',
 ];
 
-async function editedCopy(file: File, name: string, crop: number, brightness: number, quality: number): Promise<File | null> {
+async function editedCopy(
+  file: File,
+  name: string,
+  crop: number,
+  brightness: number,
+  quality: number,
+): Promise<File | null> {
   try {
     const bitmap = await createImageBitmap(file);
     const w = Math.round(bitmap.width * crop);
@@ -617,7 +654,7 @@ async function editedCopy(file: File, name: string, crop: number, brightness: nu
 let demoLoading = false;
 
 export async function loadDemo(): Promise<void> {
-  if (demoLoading || isActivePhase(useSession.getState().phase)) return;
+  if (demoLoading || useSession.getState().photoOrder.length || isActivePhase(useSession.getState().phase)) return;
   demoLoading = true;
   try {
     const { pushToast } = useSession.getState();
@@ -637,7 +674,11 @@ export async function loadDemo(): Promise<void> {
     );
     const loaded = results.filter((f): f is File => Boolean(f));
     if (loaded.length === 0) {
-      pushToast({ tone: 'error', title: 'Demo photos are unavailable', detail: 'Check your connection or run the app from its deployment.' });
+      pushToast({
+        tone: 'error',
+        title: 'Demo photos are unavailable',
+        detail: 'Check your connection or run the app from its deployment.',
+      });
       return;
     }
     files.push(...loaded);
@@ -645,7 +686,12 @@ export async function loadDemo(): Promise<void> {
     // Synthetic-but-real variants: an exact byte copy and two edited versions.
     const mountain = loaded.find((f) => f.name === 'mountains-01.jpg');
     if (mountain) {
-      files.push(new File([mountain], 'mountains-01 copy.jpg', { type: mountain.type, lastModified: mountain.lastModified + 60_000 }));
+      files.push(
+        new File([mountain], 'mountains-01 copy.jpg', {
+          type: mountain.type,
+          lastModified: mountain.lastModified + 60_000,
+        }),
+      );
     }
     const sunset = loaded.find((f) => f.name === 'sunset-01.jpg');
     if (sunset) {
@@ -676,7 +722,7 @@ export async function loadDemo(): Promise<void> {
       [files[i], files[j]] = [files[j], files[i]];
     }
 
-    useSession.getState().setDemoLoaded(true);
+    if (useSession.getState().stage !== 'landing') return;
     await importFiles(files, { demo: true, autoStart: true });
   } catch (err) {
     useSession.getState().pushToast({
@@ -694,8 +740,9 @@ export async function loadDemo(): Promise<void> {
 /** Releases every resource held by the session. Originals on disk are never touched. */
 export function clearSession(): void {
   importAbort?.abort();
+  importAbort = null;
   sortAbort?.abort();
-  clearTimers();
+
   absorbedWaiter?.();
   distributedWaiter?.();
   absorbedWaiter = null;
@@ -716,7 +763,11 @@ export function clearSession(): void {
 export function returnToLanding(): void {
   const s = useSession.getState();
   if (isActivePhase(s.phase)) {
-    s.pushToast({ tone: 'info', title: 'Finish or cancel sorting first', detail: 'Use Cancel in the workspace header to stop safely.' });
+    s.pushToast({
+      tone: 'info',
+      title: 'Finish or cancel sorting first',
+      detail: 'Use Cancel in the workspace header to stop safely.',
+    });
     return;
   }
   if (s.folders.length > 0 || s.photoOrder.length > 0) {

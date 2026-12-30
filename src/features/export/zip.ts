@@ -132,7 +132,11 @@ export function downloadBlob(blob: Blob, filename: string): void {
 
 /* ------------------------------------------------- File System Access API */
 
-type WritableLike = { write: (data: Blob | Uint8Array) => Promise<void>; close: () => Promise<void>; abort?: () => Promise<void> };
+type WritableLike = {
+  write: (data: Blob | Uint8Array) => Promise<void>;
+  close: () => Promise<void>;
+  abort?: () => Promise<void>;
+};
 type FileHandleLike = { createWritable: () => Promise<WritableLike> };
 type DirHandleLike = {
   name: string;
@@ -141,13 +145,19 @@ type DirHandleLike = {
 };
 
 export function supportsDirectoryExport(): boolean {
-  return typeof window !== 'undefined' && typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function';
+  return (
+    typeof window !== 'undefined' &&
+    typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function'
+  );
 }
 
 /** Asks the user for a destination directory. Must be called from a user gesture. */
 export async function pickExportDirectory(): Promise<DirHandleLike> {
-  const picker = (window as unknown as { showDirectoryPicker?: (opts?: { mode?: string; id?: string }) => Promise<DirHandleLike> }).showDirectoryPicker;
-  if (!picker) throw new ExportLimitError('This browser cannot write directly to a folder. Use the ZIP download instead.');
+  const picker = (
+    window as unknown as { showDirectoryPicker?: (opts?: { mode?: string; id?: string }) => Promise<DirHandleLike> }
+  ).showDirectoryPicker;
+  if (!picker)
+    throw new ExportLimitError('This browser cannot write directly to a folder. Use the ZIP download instead.');
   return picker({ mode: 'readwrite', id: 'converged-export' });
 }
 
@@ -163,6 +173,19 @@ export async function saveToDirectory(
   options: ExportOptions,
 ): Promise<{ entries: number; bytes: number }> {
   const { signal, stripMetadata, onProgress } = options;
+  if (signal?.aborted) throw new ExportAbortedError();
+  // Do not overwrite originals or the contents of a previous direct export.
+  let exists = true;
+  try {
+    await root.getDirectoryHandle(plan.rootName);
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === 'NotFoundError')) throw err;
+    exists = false;
+  }
+  if (exists)
+    throw new ExportLimitError(
+      'A folder with this collection name already exists. Choose another destination or rename the collection.',
+    );
   const collectionDir = await root.getDirectoryHandle(plan.rootName, { create: true });
   let written = 0;
   let bytesWritten = 0;
@@ -202,4 +225,7 @@ export async function saveToDirectory(
 }
 
 /** Preferences projection used by the export drivers. */
-export type ExportPrefs = Pick<Preferences, 'excludeDuplicates' | 'sequentialNames' | 'stripMetadata' | 'includeDateSubfolders'>;
+export type ExportPrefs = Pick<
+  Preferences,
+  'excludeDuplicates' | 'sequentialNames' | 'stripMetadata' | 'includeDateSubfolders'
+>;

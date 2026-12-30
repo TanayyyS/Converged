@@ -32,7 +32,12 @@ const MIME: Record<string, string> = {
  * `ERR_CACHE_WRITE_FAILURE` and which wastes CPU re-compressing every reload.
  */
 function binaryAssets(): Plugin {
-  const handle = (root: string, req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, next: () => void) => {
+  const handle = (
+    root: string,
+    req: import('node:http').IncomingMessage,
+    res: import('node:http').ServerResponse,
+    next: () => void,
+  ) => {
     const rawUrl = req.url ?? '';
     const pathname = rawUrl.split('?')[0];
     if (!BINARY_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return next();
@@ -139,6 +144,7 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  optimizeDeps: { include: ['exifr', '@huggingface/transformers'] },
   worker: {
     format: 'es',
   },

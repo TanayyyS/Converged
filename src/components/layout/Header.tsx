@@ -1,98 +1,52 @@
 import { useEffect, useState } from 'react';
-import { Menu, Volume2, VolumeX, X } from 'lucide-react';
-import { Brand } from '@/components/brand/Logo';
+import { Menu, X } from 'lucide-react';
+import { Logo } from '../brand/Logo';
+import { Sound } from '../ui/Sound';
 import { openPhotoPicker } from '@/features/import/picker';
-import { useSoundToggle } from '@/hooks/useSound';
-
-const NAV = [
-  { href: '#how', label: 'How it works' },
-  { href: '#privacy', label: 'Privacy' },
-  { href: '#faq', label: 'FAQ' },
-];
 
 export function Header() {
-  const [scrolled, setScrolled] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const { soundOn, toggleSound } = useSoundToggle();
-
+  const [open, setOpen] = useState(false),
+    [scrolled, setScrolled] = useState(false);
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24);
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+    const scroll = () => setScrolled(scrollY > 16);
+    const close = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [menuOpen]);
-
-  const selectPhotos = () => {
-    setMenuOpen(false);
-    openPhotoPicker();
-  };
-
+    scroll();
+    window.addEventListener('scroll', scroll);
+    window.addEventListener('keydown', close);
+    return () => {
+      window.removeEventListener('scroll', scroll);
+      window.removeEventListener('keydown', close);
+    };
+  }, []);
   return (
-    <header className={`site-header${scrolled || menuOpen ? ' is-scrolled' : ''}`}>
-      <div className="site-header__inner">
-        <a href="#top" className="brand-link" aria-label="Converged — back to top">
-          <Brand />
+    <header className={'top ' + (scrolled || open ? 'solid' : '')}>
+      <div className="wrap">
+        <a href="#top" onClick={() => setOpen(false)}>
+          <Logo />
         </a>
-
-        <nav className="nav-links" aria-label="Primary">
-          {NAV.map((item) => (
-            <a key={item.href} href={item.href} className="nav-link">
-              {item.label}
-            </a>
-          ))}
+        <nav className={open ? 'open' : ''} onClick={() => setOpen(false)}>
+          <a href="#how">How it works</a>
+          <a href="#privacy">Privacy</a>
+          <a href="#faq">FAQ</a>
         </nav>
-
-        <div className="header-actions">
+        <div className="row">
+          <Sound />
           <button
-            type="button"
-            className="icon-btn sound-toggle"
-            aria-pressed={soundOn}
-            aria-label={soundOn ? 'Turn ambient sound off' : 'Turn ambient sound on'}
-            title={soundOn ? 'Ambient sound on' : 'Ambient sound off'}
-            onClick={toggleSound}
+            className="small"
+            onClick={() => {
+              setOpen(false);
+              openPhotoPicker();
+            }}
           >
-            {soundOn ? <Volume2 size={18} strokeWidth={1.6} aria-hidden="true" /> : <VolumeX size={18} strokeWidth={1.6} aria-hidden="true" />}
-          </button>
-          <button type="button" className="btn btn-primary btn-sm header-cta" onClick={selectPhotos}>
             Select photos
           </button>
-          <button
-            type="button"
-            className="icon-btn menu-toggle"
-            aria-expanded={menuOpen}
-            aria-controls="mobile-menu"
-            aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            onClick={() => setMenuOpen((v) => !v)}
-          >
-            {menuOpen ? <X size={20} strokeWidth={1.6} aria-hidden="true" /> : <Menu size={20} strokeWidth={1.6} aria-hidden="true" />}
+          <button className="icon menu" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? <X /> : <Menu />}
           </button>
         </div>
       </div>
-
-      {menuOpen && (
-        <div id="mobile-menu" className="mobile-menu">
-          <nav aria-label="Mobile">
-            {NAV.map((item) => (
-              <a key={item.href} href={item.href} className="mobile-menu__link" onClick={() => setMenuOpen(false)}>
-                {item.label}
-              </a>
-            ))}
-          </nav>
-          <button type="button" className="btn btn-primary mobile-menu__cta" onClick={selectPhotos}>
-            Select photos
-          </button>
-          <p className="mobile-menu__note">Processed on your device. Originals stay untouched.</p>
-        </div>
-      )}
     </header>
   );
 }

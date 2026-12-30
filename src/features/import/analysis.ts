@@ -12,6 +12,7 @@ export type ImageAnalysisOk = {
   width: number;
   height: number;
   thumbBlob: Blob;
+  previewBlob: Blob;
   thumbBitmap: ImageBitmap;
   stats: ColorStats;
   sharpness: number;
@@ -32,6 +33,7 @@ type Pending = { resolve: (r: ImageAnalysisResult) => void };
 
 class ImageWorker {
   private worker: Worker;
+  private failed = false;
   private pending = new Map<string, Pending>();
 
   constructor() {
@@ -47,6 +49,7 @@ class ImageWorker {
       p.resolve(result as ImageAnalysisResult);
     });
     this.worker.addEventListener('error', () => {
+      this.failed = true;
       for (const [id, p] of this.pending) {
         this.pending.delete(id);
         p.resolve({ ok: false, code: 'unreadable', message: 'Image worker stopped unexpectedly.' });
@@ -55,6 +58,12 @@ class ImageWorker {
   }
 
   analyse(id: string, file: File): Promise<ImageAnalysisResult> {
+    if (this.failed)
+      return Promise.resolve({
+        ok: false,
+        code: 'unreadable',
+        message: 'This browser could not start the image reader.',
+      });
     return new Promise((resolve) => {
       this.pending.set(id, { resolve });
       this.worker.postMessage({ id, file });
@@ -63,6 +72,7 @@ class ImageWorker {
 
   dispose(): void {
     this.worker.terminate();
+    for (const p of this.pending.values()) p.resolve({ ok: false, code: 'cancelled', message: 'Import cancelled.' });
     this.pending.clear();
   }
 }
@@ -73,7 +83,12 @@ export class ImageWorkerPool {
 
   constructor(size: number) {
     const n = Math.max(1, Math.min(6, size));
-    for (let i = 0; i < n; i++) this.workers.push(new ImageWorker());
+    try {
+      for (let i = 0; i < n; i++) this.workers.push(new ImageWorker());
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
   }
 
   analyse(id: string, file: File): Promise<ImageAnalysisResult> {
@@ -112,6 +127,8 @@ export async function analyseFiles(
   let done = 0;
   const total = entries.length;
 
+  const abort = () => pool.dispose();
+  options.signal?.addEventListener('abort', abort, { once: true });
   const run = async () => {
     while (cursor < entries.length) {
       if (options.signal?.aborted) return;
@@ -131,6 +148,7 @@ export async function analyseFiles(
     const lanes = Math.max(1, Math.min(pool['workers'].length, entries.length));
     await Promise.all(Array.from({ length: lanes }, run));
   } finally {
+    options.signal?.removeEventListener('abort', abort);
     pool.dispose();
   }
 }

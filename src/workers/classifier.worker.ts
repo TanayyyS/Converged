@@ -34,7 +34,8 @@ function configureEnv(): void {
       mjs: `${base}ort-wasm-simd-threaded.jsep.mjs`,
       wasm: `${base}ort-wasm-simd-threaded.jsep.wasm`,
     };
-    const threads = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2;
+    const threads =
+      typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2;
     const isolated = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
     wasm.numThreads = isolated ? Math.max(1, Math.min(4, threads - 1)) : 1;
     wasm.proxy = false;
@@ -49,7 +50,12 @@ async function loadModel(): Promise<CLIPVisionModelWithProjection> {
     dtype: 'q8',
     device: 'wasm',
     progress_callback: (event: { status?: string; loaded?: number; total?: number; file?: string }) => {
-      if (event.status === 'progress' && typeof event.loaded === 'number' && typeof event.total === 'number') {
+      if (
+        event.file?.endsWith('.onnx') &&
+        event.status === 'progress' &&
+        typeof event.loaded === 'number' &&
+        typeof event.total === 'number'
+      ) {
         const ratio = event.total > 0 ? event.loaded / event.total : 0;
         if (ratio - lastProgress > 0.01 || ratio >= 1) {
           lastProgress = ratio;

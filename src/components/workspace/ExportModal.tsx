@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Download, FolderDown, HardDriveDownload, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, Download, FolderDown, Folder, ShieldCheck, X } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { buildExportPlan } from '@/features/export/plan';
 import {
@@ -48,11 +48,12 @@ export function ExportModal({ open, onClose }: Props) {
     if (!open) return;
     setResult(null);
     setLocalError(null);
+    setExportState({ error: null });
     return () => {
       abortRef.current?.abort();
       abortRef.current = null;
     };
-  }, [open]);
+  }, [open, setExportState]);
 
   const skippedCounts = useMemo(() => {
     const counts = { duplicate: 0, excluded: 0, unreadable: 0, missing: 0 };
@@ -66,7 +67,10 @@ export function ExportModal({ open, onClose }: Props) {
   const progress = exportState.total > 0 ? exportState.done / exportState.total : 0;
 
   const close = () => {
-    if (busy) abortRef.current?.abort();
+    if (busy) {
+      abortRef.current?.abort();
+      return;
+    }
     onClose();
   };
 
@@ -91,7 +95,7 @@ export function ExportModal({ open, onClose }: Props) {
         });
         if (controller.signal.aborted) throw new ExportAbortedError();
         downloadBlob(blob, `${plan.rootName}.zip`);
-        const summary = `ZIP downloaded — ${formatBytes(blob.size)} across ${pluralize(entries, 'file')}.`;
+        const summary = `ZIP prepared · ${formatBytes(blob.size)} across ${pluralize(entries, 'file')}.`;
         setResult(summary);
         pushToast({ tone: 'success', title: 'Export ready', detail: `${summary} Your originals were not modified.` });
       } else {
@@ -113,7 +117,11 @@ export function ExportModal({ open, onClose }: Props) {
       }
     } catch (err) {
       if (err instanceof ExportAbortedError || (err instanceof DOMException && err.name === 'AbortError')) {
-        pushToast({ tone: 'info', title: 'Export cancelled', detail: 'Nothing on your disk was changed by the cancellation.' });
+        pushToast({
+          tone: 'info',
+          title: 'Export cancelled',
+          detail: 'Files already saved to a folder may remain there.',
+        });
       } else {
         const message = err instanceof Error ? err.message : 'The export could not finish.';
         setLocalError(message);
@@ -128,23 +136,21 @@ export function ExportModal({ open, onClose }: Props) {
     }
   };
 
+  const tree = new Map<string, number>();
+  for (const entry of plan.entries) {
+    const key = entry.path.split('/').slice(1, -1).join(' / ');
+    tree.set(key, (tree.get(key) ?? 0) + 1);
+  }
+  const review = plan.entries.filter((e) => e.folderId.endsWith('needs-review')).length;
   return (
     <Modal
       open={open}
       onClose={close}
-      title="Export an organised copy"
-      eyebrow={`${pluralize(plan.entries.length, 'file')} · ${formatBytes(plan.totalBytes)} · ${pluralize(plan.folderCount, 'folder')}`}
+      title="Download organised photos"
       size="lg"
       footer={
         <div className="export__footer">
-          <p className="export__footer-note">
-            <ShieldCheck size={14} strokeWidth={1.7} aria-hidden="true" />
-            Read-only access to your originals. Nothing is uploaded.
-          </p>
           <div className="export__footer-actions">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={close}>
-              {busy ? 'Cancel & close' : 'Close'}
-            </button>
             {canDir && (
               <button
                 type="button"
@@ -159,29 +165,21 @@ export function ExportModal({ open, onClose }: Props) {
             )}
             <button
               type="button"
-              className="btn btn-primary"
+              className="primary"
               onClick={() => void start('zip')}
               disabled={busy || empty || tooBigForZip}
               title={tooBigForZip ? 'Too large for a browser ZIP — use Save to folder' : 'Download a ZIP archive'}
             >
               <Download size={16} strokeWidth={1.7} aria-hidden="true" />
-              Download ZIP
+              Download organised ZIP
             </button>
           </div>
         </div>
       }
     >
       <div className="export">
-        <section className="export__summary panel">
-          <div className="export__root">
-            <span className="export__root-icon" aria-hidden="true">
-              <HardDriveDownload size={18} strokeWidth={1.6} />
-            </span>
-            <div>
-              <p className="label">Root folder</p>
-              <p className="export__root-name">{plan.rootName}</p>
-            </div>
-          </div>
+        <section>
+          <h3>{plan.rootName}</h3>
           <dl className="export__stats">
             <div>
               <dt>Files</dt>
@@ -202,29 +200,47 @@ export function ExportModal({ open, onClose }: Props) {
           </dl>
           {plan.skipped.length > 0 && (
             <div className="export__skips">
-              {skippedCounts.duplicate > 0 && <span className="tag tag--muted">{skippedCounts.duplicate} duplicate copies</span>}
-              {skippedCounts.excluded > 0 && <span className="tag tag--muted">{skippedCounts.excluded} excluded by you</span>}
-              {skippedCounts.unreadable > 0 && <span className="tag tag--muted">{skippedCounts.unreadable} unreadable</span>}
+              {skippedCounts.duplicate > 0 && (
+                <span className="tag tag--muted">
+                  {pluralize(skippedCounts.duplicate, 'duplicate copy', 'duplicate copies')}
+                </span>
+              )}
+              {skippedCounts.excluded > 0 && (
+                <span className="tag tag--muted">{skippedCounts.excluded} excluded by you</span>
+              )}
+              {skippedCounts.unreadable > 0 && (
+                <span className="tag tag--muted">{skippedCounts.unreadable} unreadable</span>
+              )}
               {skippedCounts.missing > 0 && <span className="tag tag--muted">{skippedCounts.missing} missing</span>}
             </div>
           )}
         </section>
 
-        <section className="export__section" aria-labelledby="export-options-title">
-          <h3 id="export-options-title" className="export__section-title">
-            Options
-          </h3>
+        {review > 0 && <p>{pluralize(review, 'photo')} in Needs Review will be included.</p>}
+        <div className="tree">
+          {[...tree].map(([name, count]) => (
+            <div className="row" key={name}>
+              <Folder />
+              {name}
+              <small>{count}</small>
+            </div>
+          ))}
+        </div>
+        <section>
           <div className="export__options">
             <button
               type="button"
               role="switch"
+              disabled={busy}
               aria-checked={prefs.excludeDuplicates}
               className={`switch-row${prefs.excludeDuplicates ? ' is-on' : ''}`}
               onClick={() => setPrefs({ excludeDuplicates: !prefs.excludeDuplicates })}
             >
               <span className="switch-row__copy">
                 <span className="switch-row__title">Leave duplicate copies out</span>
-                <span className="switch-row__blurb">Keeps the Duplicates folder out of the archive. Recommended.</span>
+                <span className="switch-row__blurb">
+                  Omit the Duplicates folder. Similar shots follow your review choices.
+                </span>
               </span>
               <span className="switch" aria-hidden="true">
                 <span className="switch__thumb" />
@@ -233,13 +249,16 @@ export function ExportModal({ open, onClose }: Props) {
             <button
               type="button"
               role="switch"
+              disabled={busy}
               aria-checked={prefs.sequentialNames}
               className={`switch-row${prefs.sequentialNames ? ' is-on' : ''}`}
               onClick={() => setPrefs({ sequentialNames: !prefs.sequentialNames })}
             >
               <span className="switch-row__copy">
                 <span className="switch-row__title">Sequential filenames</span>
-                <span className="switch-row__blurb">0001.jpg, 0002.jpg… inside each folder instead of original names.</span>
+                <span className="switch-row__blurb">
+                  0001.jpg, 0002.jpg… inside each folder instead of original names.
+                </span>
               </span>
               <span className="switch" aria-hidden="true">
                 <span className="switch__thumb" />
@@ -248,6 +267,7 @@ export function ExportModal({ open, onClose }: Props) {
             <button
               type="button"
               role="switch"
+              disabled={busy}
               aria-checked={prefs.stripMetadata}
               className={`switch-row${prefs.stripMetadata ? ' is-on' : ''}`}
               onClick={() => setPrefs({ stripMetadata: !prefs.stripMetadata })}
@@ -255,8 +275,7 @@ export function ExportModal({ open, onClose }: Props) {
               <span className="switch-row__copy">
                 <span className="switch-row__title">Strip JPEG metadata</span>
                 <span className="switch-row__blurb">
-                  Removes EXIF, XMP, IPTC and comments from exported JPEG copies only. Image data and colour stay
-                  identical.
+                  Remove EXIF and comments from JPEG copies. Orientation tags will also be removed.
                 </span>
               </span>
               <span className="switch" aria-hidden="true">
@@ -264,16 +283,6 @@ export function ExportModal({ open, onClose }: Props) {
               </span>
             </button>
           </div>
-          <p className="export__hint">
-            Date subfolders appear when Smart mode was combined with “Nest capture days inside subjects”. Nested paths
-            are shown below.
-          </p>
-        </section>
-
-        <section className="export__section" aria-labelledby="export-preview-title">
-          <h3 id="export-preview-title" className="export__section-title">
-            Archive preview
-          </h3>
           {empty ? (
             <div className="inline-alert inline-alert--warning" role="status">
               <span className="inline-alert__icon" aria-hidden="true">
@@ -288,14 +297,10 @@ export function ExportModal({ open, onClose }: Props) {
               </div>
             </div>
           ) : (
-            <ul className="export__paths mono scroll-slim">
-              {plan.entries.slice(0, 7).map((entry) => (
-                <li key={entry.photoId} title={entry.path}>
-                  {entry.path}
-                </li>
-              ))}
-              {plan.entries.length > 7 && <li className="export__paths-more">… and {formatCount(plan.entries.length - 7)} more</li>}
-            </ul>
+            <p>
+              Original files stay unchanged. The download contains copies, with matching filenames numbered to avoid
+              conflicts.
+            </p>
           )}
         </section>
 
@@ -314,7 +319,9 @@ export function ExportModal({ open, onClose }: Props) {
             ) : (
               <>
                 <div className="export__progress-head">
-                  <span className="mono">WRITING {formatCount(exportState.done)} / {formatCount(exportState.total)}</span>
+                  <span className="mono">
+                    WRITING {formatCount(exportState.done)} / {formatCount(exportState.total)}
+                  </span>
                   <span className="mono">{Math.round(progress * 100)}%</span>
                 </div>
                 <div className="bar" aria-hidden="true">
@@ -346,14 +353,9 @@ export function ExportModal({ open, onClose }: Props) {
               {canDir ? 'Save directly to a folder instead.' : 'Export it in smaller collections.'}
             </p>
           )}
-          <p className="export__note">
-            ZIP archives are assembled in page memory before the download starts. Direct-folder export streams one file
-            at a time. If you cancel a direct export, files already written remain in the destination folder.
-          </p>
-          <p className="export__note">
-            Metadata stripping only rewrites JPEG copies. PNG, WebP and AVIF are copied byte-for-byte, so their metadata
-            is preserved.
-          </p>
+          {canDir && (
+            <p className="sub">Stopping a direct save leaves any copies already written in the destination folder.</p>
+          )}
         </div>
       </div>
     </Modal>
