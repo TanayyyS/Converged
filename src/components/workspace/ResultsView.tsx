@@ -1,407 +1,272 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState, useLayoutEffect } from 'react';
 import {
-  Copy,
   Download,
-  FolderPlus,
   ImagePlus,
-  Layers,
-  Redo2,
-  Search,
-  ShieldCheck,
-  Sparkles,
   Undo2,
-  X,
+  Redo2,
+  LayoutGrid,
+  List,
+  FolderPlus,
+  Copy,
+  Layers,
+  ScanSearch,
+  Search,
 } from 'lucide-react';
 import { openPhotoPicker } from '@/features/import/picker';
-import { createFolder } from '@/features/sorting/edits';
-import { confirmedCapture } from '@/features/sorting/folders';
-import { computeWorkspaceHole, holeClearance } from '@/graphics/layout';
-import { useViewport } from '@/hooks/useViewport';
 import { useSession } from '@/store/session';
-import type { Folder, PhotoMeta } from '@/types/photo';
-import { formatBytes, formatCount, formatDate, pluralize } from '@/utilities/format';
-import { DuplicateReviewModal } from './DuplicateReviewModal';
-import { ExportModal } from './ExportModal';
+import { createFolder } from '@/features/sorting/edits';
+import { pluralize, formatBytes, formatDate } from '@/utilities/format';
 import { FolderCard } from './FolderCard';
+import { Modal } from '../ui/Modal';
 import { GalleryModal } from './GalleryModal';
-import { SimilarReviewModal } from './SimilarReviewModal';
-
-type FilterId = 'all' | 'categories' | 'review' | 'dates' | 'places' | 'duplicates' | 'yours';
-
-const FILTER_LABEL: Record<FilterId, string> = {
-  all: 'All folders',
-  categories: 'By subject',
-  review: 'Needs review',
-  dates: 'By date',
-  places: 'By place',
-  duplicates: 'Duplicates',
-  yours: 'Yours',
-};
-
-function filterOf(folder: Folder): FilterId {
-  if (folder.title === 'Needs Review') return 'review';
-  if (folder.kind === 'duplicates') return 'duplicates';
-  if (folder.kind === 'date') return 'dates';
-  if (folder.kind === 'location') return 'places';
-  if (folder.kind === 'category') return 'categories';
-  return 'yours';
-}
-
-function msLabel(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return '—';
-  if (value < 1000) return `${Math.round(value)} ms`;
-  return `${(value / 1000).toFixed(1)} s`;
-}
+import { ExportModal } from './ExportModal';
+import { Review } from './Review';
+import { destinations } from './settlement';
 
 export function ResultsView() {
-  const collectionName = useSession((s) => s.collectionName);
-  const folders = useSession((s) => s.folders);
-  const photos = useSession((s) => s.photos);
-  const photoOrder = useSession((s) => s.photoOrder);
-  const duplicates = useSession((s) => s.duplicates);
-  const similarGroups = useSession((s) => s.similarGroups);
-  const performance = useSession((s) => s.performance);
-  const past = useSession((s) => s.past);
-  const future = useSession((s) => s.future);
-  const undo = useSession((s) => s.undo);
-  const redo = useSession((s) => s.redo);
-  const setFolders = useSession((s) => s.setFolders);
-  const pushToast = useSession((s) => s.pushToast);
-  const vp = useViewport();
-
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<FilterId>('all');
-  const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [galleryId, setGalleryId] = useState<string | null>(null);
-  const [dupOpen, setDupOpen] = useState(false);
-  const [simOpen, setSimOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
-
-  const hole = computeWorkspaceHole(vp.width, vp.height, 'complete');
-  const mobile = vp.width < 1024;
-  const topH = mobile ? 58 : 68;
-  const clearance = holeClearance(hole, topH, mobile ? 16 : 20);
-  const artWidth = mobile ? 0 : Math.max(200, Math.min(560, vp.width - (hole.cx - hole.diameter / 2) - 24));
-
-  const analysed = useMemo(
-    () => photoOrder.map((id) => photos[id]).filter((p): p is PhotoMeta => Boolean(p && p.status === 'analysed')),
-    [photoOrder, photos],
+  const {
+    folders,
+    photos,
+    past,
+    future,
+    duplicates,
+    similarGroups,
+    undo,
+    redo,
+    setFolders,
+    performance: stats,
+    demoLoaded,
+    reducedMotion,
+  } = useSession();
+  const [dialog, open] = useState(''),
+    [name, setName] = useState(''),
+    [filtersOpen, showFilters] = useState(false),
+    [query, search] = useState(''),
+    [filter, select] = useState(''),
+    [sort, order] = useState(''),
+    [list, toggle] = useState(false),
+    [cover, setCover] = useState(false);
+  const gallery = folders.find((f) => f.id === dialog);
+  const review = folders.find((f) => f.id.endsWith('needs-review') && f.photoIds.length);
+  const group = (f: (typeof folders)[number]) => (f === review ? 'review' : f.kind);
+  const shown = folders.filter(
+    (f) =>
+      (!filter || group(f) === filter) &&
+      [f.title, f.hint, ...f.photoIds.map((id) => photos[id].name)].some((str) =>
+        str?.toLowerCase().includes(query.trim().toLowerCase()),
+      ),
   );
-  const excludedIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const g of similarGroups) for (const id of g.excludedIds) set.add(id);
-    return set;
-  }, [similarGroups]);
-  const reclaimable = duplicates.reduce((n, g) => n + g.reclaimableBytes, 0);
-  const totalBytes = analysed.reduce((n, p) => n + p.size, 0);
-  const dates = analysed.map(confirmedCapture).filter((v): v is number => v !== null).sort((a, b) => a - b);
-  const span =
-    dates.length === 0
-      ? 'No EXIF dates'
-      : dates.length === 1
-        ? formatDate(dates[0], true)
-        : `${formatDate(dates[0], true)} – ${formatDate(dates[dates.length - 1], true)}`;
-
-  const counts = useMemo(() => {
-    const c: Record<FilterId, number> = { all: folders.length, categories: 0, review: 0, dates: 0, places: 0, duplicates: 0, yours: 0 };
-    for (const f of folders) c[filterOf(f)]++;
-    return c;
-  }, [folders]);
-
-  const shownFolders = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return folders.filter((f) => {
-      if (filter !== 'all' && filterOf(f) !== filter) return false;
-      if (!q) return true;
-      if (f.title.toLowerCase().includes(q)) return true;
-      if (f.hint?.toLowerCase().includes(q)) return true;
-      return f.photoIds.some((id) => photos[id]?.name.toLowerCase().includes(q));
-    });
-  }, [folders, filter, photos, query]);
-
-  const visibleFilters = (['all', 'categories', 'review', 'dates', 'places', 'duplicates', 'yours'] as FilterId[]).filter(
-    (id) => id === 'all' || counts[id] > 0,
-  );
-
+  if (sort)
+    shown.sort((a, b) => (sort === 'name' ? a.title.localeCompare(b.title) : b.photoIds.length - a.photoIds.length));
+  const valid = Object.values(photos).filter((p) => p.status === 'analysed');
+  const dates = valid
+    .flatMap((p) => (p.dateSource === 'exif' && p.dateTaken ? [p.dateTaken] : []))
+    .sort((a, b) => a - b);
+  const close = () => {
+    open('');
+    setCover(false);
+    setName('');
+  };
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
-      if (galleryId || dupOpen || simOpen || exportOpen) return;
-      if (!(e.ctrlKey || e.metaKey)) return;
-      const key = e.key.toLowerCase();
-      if (key === 'z') {
+    const keys = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]') || !(e.ctrlKey || e.metaKey) || e.target instanceof HTMLInputElement)
+        return;
+      if (['z', 'y'].includes(e.key.toLowerCase())) {
         e.preventDefault();
-        if (e.shiftKey) redo();
+        if (e.key.toLowerCase() === 'y' || e.shiftKey) redo();
         else undo();
-      } else if (key === 'y') {
-        e.preventDefault();
-        redo();
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [galleryId, dupOpen, simOpen, exportOpen, undo, redo]);
-
-  const submitNewFolder = () => {
-    const name = newName.trim();
-    if (!name) return;
-    const created = createFolder(folders, name);
-    setFolders(created.folders);
-    setNewName('');
-    setCreating(false);
-    pushToast({ tone: 'success', title: 'Folder created', detail: `“${name}” is ready for photos. Undo is available.` });
-  };
-
-  const engineLabel =
-    performance.engine === 'clip'
-      ? 'CLIP ViT-B/32 · on-device'
-      : performance.engine === 'heuristic'
-        ? 'Heuristic fallback · labelled'
-        : 'Engine not recorded';
-
+    window.addEventListener('keydown', keys);
+    return () => window.removeEventListener('keydown', keys);
+  }, [undo, redo]);
+  useLayoutEffect(() => {
+    if (!reducedMotion)
+      for (const card of document.querySelectorAll<HTMLElement>('[data-result]')) {
+        const from = destinations.get(card.dataset.result!);
+        if (!from) continue;
+        const to = card.getBoundingClientRect();
+        card.animate(
+          [
+            {
+              transform: 'translate(' + (from.x - to.x) + 'px,' + (from.y - to.y) + 'px) scale(.42)',
+              transformOrigin: '0 0',
+              opacity: 0.55,
+            },
+            { transform: 'none', transformOrigin: '0 0', opacity: 1 },
+          ],
+          { duration: 540, easing: 'cubic-bezier(.22,1,.36,1)' },
+        );
+      }
+    destinations.clear();
+  }, [reducedMotion]);
   return (
-    <section className="results" aria-labelledby="results-title">
-      {mobile && <div className="results__spacer" style={{ height: clearance }} aria-hidden="true" />}
-
-      <div className="container results__hero" style={mobile ? undefined : { gridTemplateColumns: `minmax(0, 1fr) ${artWidth}px` }}>
-        <div className="results__hero-copy">
-          <p className="eyebrow">
-            <Sparkles size={13} strokeWidth={1.7} aria-hidden="true" /> Collection organised
-          </p>
-          <h1 id="results-title" className="results__title">
-            <span className="results__name">{collectionName}</span>
-            <em className="serif">, in its right orbit.</em>
-          </h1>
-          <p className="lede results__lede">
-            Every photo below was read, hashed and labelled on this device. Folders are suggestions built from those
-            results — rename, merge or move anything before you export a copy.
-          </p>
-
-          <div className="results__actions">
-            <button type="button" className="btn btn-primary" onClick={() => setExportOpen(true)}>
-              <Download size={16} strokeWidth={1.8} aria-hidden="true" />
-              Export organised copy
-            </button>
-            {duplicates.length > 0 && (
-              <button type="button" className="btn btn-ghost" onClick={() => setDupOpen(true)}>
-                <Copy size={15} strokeWidth={1.7} aria-hidden="true" />
-                {pluralize(duplicates.length, 'duplicate set')}
-                <span className="btn__meta mono">{formatBytes(reclaimable)}</span>
-              </button>
-            )}
-            {similarGroups.length > 0 && (
-              <button type="button" className="btn btn-ghost" onClick={() => setSimOpen(true)}>
-                <Layers size={15} strokeWidth={1.7} aria-hidden="true" />
-                {pluralize(similarGroups.length, 'similar group')}
-                {excludedIds.size > 0 && <span className="btn__meta mono">{excludedIds.size} excluded</span>}
-              </button>
-            )}
-            <button type="button" className="btn btn-ghost" onClick={() => openPhotoPicker()}>
-              <ImagePlus size={15} strokeWidth={1.7} aria-hidden="true" />
-              Add photos
-            </button>
-          </div>
-
-          <p className="results__trust">
-            <ShieldCheck size={14} strokeWidth={1.7} aria-hidden="true" />
-            <span>On-device · no uploads · originals untouched</span>
-            <span className={`chip chip--${performance.engine === 'clip' ? 'ok' : 'warn'}`}>{engineLabel}</span>
-          </p>
-
-          <dl className="res-stats">
-            <div>
-              <dt>Photos organised</dt>
-              <dd>
-                {formatCount(analysed.length)}
-                {analysed.length !== photoOrder.length && <small> of {formatCount(photoOrder.length)}</small>}
-              </dd>
-            </div>
-            <div>
-              <dt>Folders</dt>
-              <dd>{formatCount(folders.length)}</dd>
-            </div>
-            <div>
-              <dt>Exact copies</dt>
-              <dd>
-                {duplicates.length === 0 ? (
-                  <small>None found</small>
-                ) : (
-                  <>
-                    {formatCount(duplicates.reduce((n, g) => n + g.photoIds.length - 1, 0))}
-                    <small> · {formatBytes(reclaimable)}</small>
-                  </>
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>Similar shots</dt>
-              <dd>{similarGroups.length === 0 ? <small>None flagged</small> : formatCount(similarGroups.length)}</dd>
-            </div>
-            <div>
-              <dt>Capture span</dt>
-              <dd className="res-stats__span">{span}</dd>
-            </div>
-            <div>
-              <dt>Collection size</dt>
-              <dd>{formatBytes(totalBytes)}</dd>
-            </div>
-          </dl>
-
-          <p className="res-perf mono">
-            ANALYSIS {msLabel(performance.analysisMs)} · CLASSIFICATION {msLabel(performance.classificationMs)} · TOTAL{' '}
-            {msLabel(performance.totalMs)} · PEAK {formatCount(performance.peakAnimated)} ANIMATED
-            {performance.sampledFps !== null ? ` · ${formatCount(performance.sampledFps)} FPS` : ''}
+    <section className="results">
+      <div className="between summary">
+        <div>
+          <h1>Your photos are organised.</h1>
+          <p>
+            {pluralize(valid.length, 'photo')} · {pluralize(folders.length, 'folder')} ·{' '}
+            {formatBytes(valid.reduce((n, p) => n + p.size, 0))}
           </p>
         </div>
-        {!mobile && <div className="results__art" aria-hidden="true" />}
+        <div className="row">
+          <button onClick={() => openPhotoPicker()}>
+            <ImagePlus />
+            {demoLoaded ? 'Use my photos' : 'Add photos'}
+          </button>
+          <button className="primary" onClick={() => open('export')}>
+            <Download />
+            Download organised photos
+          </button>
+        </div>
       </div>
-
-      <div className="container results__body">
-        <div className="results__toolbar panel">
-          <label className="search">
-            <Search size={15} strokeWidth={1.7} aria-hidden="true" />
-            <span className="sr-only">Search folders and photo names</span>
-            <input
-              type="search"
-              className="search__input"
-              placeholder="Search folders or photo names…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {query && (
-              <button type="button" className="search__clear" onClick={() => setQuery('')} aria-label="Clear search">
-                <X size={13} strokeWidth={2} aria-hidden="true" />
-              </button>
-            )}
-          </label>
-
-          <div className="filter-chips" role="group" aria-label="Filter folders">
-            {visibleFilters.map((id) => (
-              <button
-                key={id}
-                type="button"
-                className={`filter-chip${filter === id ? ' is-active' : ''}`}
-                aria-pressed={filter === id}
-                onClick={() => setFilter(id)}
-              >
-                {FILTER_LABEL[id]}
-                <span className="mono">{counts[id]}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="results__tools">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={undo}
-              disabled={past.length === 0}
-              title={past.length ? `Undo (${past.length} step${past.length === 1 ? '' : 's'})` : 'Nothing to undo'}
-              aria-label="Undo folder change"
-            >
-              <Undo2 size={17} strokeWidth={1.7} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={redo}
-              disabled={future.length === 0}
-              title={future.length ? `Redo (${future.length} step${future.length === 1 ? '' : 's'})` : 'Nothing to redo'}
-              aria-label="Redo folder change"
-            >
-              <Redo2 size={17} strokeWidth={1.7} aria-hidden="true" />
-            </button>
-            <button type="button" className="btn btn-ghost btn-sm results__new" onClick={() => setCreating((v) => !v)}>
-              <FolderPlus size={15} strokeWidth={1.7} aria-hidden="true" />
-              New folder
-            </button>
-          </div>
+      {stats.engine === 'heuristic' && (
+        <p role="status">
+          The organiser couldn’t load. These suggestions use basic image cues. Review them before downloading.
+        </p>
+      )}
+      <div className="row reviews">
+        {review && (
+          <button onClick={() => open(review.id)}>
+            <ScanSearch />
+            Review {pluralize(review.photoIds.length, 'photo')}
+          </button>
+        )}
+        {!!duplicates.length && (
+          <button onClick={() => open('duplicates')}>
+            <Copy />
+            {pluralize(duplicates.length, 'duplicate set')}
+          </button>
+        )}
+        {!!similarGroups.length && (
+          <button onClick={() => open('similar')}>
+            <Layers />
+            {pluralize(similarGroups.length, 'similar group')}
+          </button>
+        )}
+      </div>
+      <div className={'toolbar row' + (filtersOpen ? ' expanded' : '')}>
+        <input
+          type="search"
+          aria-label="Search folders or photos"
+          placeholder="Search folders or photos"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        <select aria-label="Filter folders" value={filter} onChange={(e) => select(e.target.value)}>
+          <option value="">All folders</option>
+          {Object.entries({
+            category: 'Subject',
+            review: 'Needs review',
+            duplicates: 'Duplicates',
+            location: 'Location',
+            date: 'Date',
+            custom: 'Custom',
+          }).map(
+            ([id, label]) =>
+              folders.some((f) => group(f) === id) && (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ),
+          )}
+        </select>
+        <select aria-label="Sort folders" value={sort} onChange={(e) => order(e.target.value)}>
+          <option value="">Suggested order</option>
+          <option value="name">Name A–Z</option>
+          <option value="count">Most photos</option>
+        </select>
+        <div className="row">
+          <button
+            className="icon filter-toggle"
+            aria-expanded={filtersOpen}
+            aria-label="Search, filter and sort"
+            onClick={() => showFilters(!filtersOpen)}
+          >
+            <Search />
+          </button>
+          <button className="icon" aria-label={list ? 'Grid view' : 'List view'} onClick={() => toggle(!list)}>
+            {list ? <LayoutGrid /> : <List />}
+          </button>
+          <button className="icon" aria-label="Undo" disabled={!past.length} onClick={undo}>
+            <Undo2 />
+          </button>
+          <button className="icon" aria-label="Redo" disabled={!future.length} onClick={redo}>
+            <Redo2 />
+          </button>
+          <button className="small" onClick={() => open('create')}>
+            <FolderPlus />
+            New folder
+          </button>
         </div>
-
-        {creating && (
+      </div>
+      {!shown.length && (
+        <button
+          onClick={() => {
+            select('');
+            search('');
+          }}
+        >
+          No matches · Reset filters
+        </button>
+      )}
+      <div className={'folders ' + (list ? 'list' : '')}>
+        {shown.map((f) => (
+          <FolderCard
+            key={f.id}
+            folder={f}
+            open={(v) => {
+              setCover(!!v);
+              open(f.id);
+            }}
+          />
+        ))}
+      </div>
+      <details className="stats">
+        <summary>Collection details</summary>
+        <p>
+          {dates.length
+            ? formatDate(dates[0], true) + ' – ' + formatDate(dates[dates.length - 1], true)
+            : 'No capture dates'}{' '}
+          · {formatBytes(duplicates.reduce((n, d) => n + d.reclaimableBytes, 0))} in duplicate copies ·{' '}
+          {similarGroups.reduce((n, g) => n + g.excludedIds.length, 0)} similar shots excluded
+        </p>
+        <p className="mono">
+          {stats.engine === 'clip' ? 'CLIP ViT-B/32' : 'Basic image analysis'} · Reading{' '}
+          {Math.round(stats.analysisMs ?? 0)} ms · Organisation {((stats.totalMs ?? 0) / 1000).toFixed(1)} s · Peak
+          orbit {stats.peakAnimated}
+        </p>
+      </details>
+      {gallery && <GalleryModal folder={gallery} cover={cover} onClose={close} />}
+      {dialog === 'create' && (
+        <Modal size="md" title="New folder" onClose={close}>
           <form
-            className="new-folder panel"
+            className="stack"
             onSubmit={(e) => {
               e.preventDefault();
-              submitNewFolder();
+              if (!name.trim()) return;
+              setFolders(createFolder(folders, name).folders);
+              select('');
+              search('');
+              close();
             }}
           >
-            <label className="field field--inline">
-              <span className="field__label">New folder name</span>
-              <input
-                className="input"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value.slice(0, 60))}
-                placeholder="e.g. Family favourites"
-                maxLength={60}
-                autoFocus
-              />
-            </label>
-            <div className="new-folder__actions">
-              <button type="submit" className="btn btn-primary btn-sm" disabled={!newName.trim()}>
-                Create folder
-              </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCreating(false)}>
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
-
-        <div className="results__meta">
-          <p className="mono" aria-live="polite">
-            {query || filter !== 'all'
-              ? `${formatCount(shownFolders.length)} OF ${formatCount(folders.length)} FOLDERS`
-              : `${formatCount(folders.length)} FOLDERS · ${formatCount(analysed.length)} PHOTOS`}
-          </p>
-          <p className="results__hint">
-            Tip: Ctrl/⌘+Z undoes folder changes. Use a folder’s Merge action to combine two suggestions.
-          </p>
-        </div>
-
-        {shownFolders.length === 0 ? (
-          <div className="results__empty panel">
-            <Search size={20} strokeWidth={1.5} aria-hidden="true" />
-            <p className="results__empty-title">No folders match</p>
-            <p>Try a different search or filter — every folder is still in the collection.</p>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => {
-                setQuery('');
-                setFilter('all');
-              }}
-            >
-              Reset filters
+            <input
+              aria-label="Folder name"
+              placeholder="Folder name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={60}
+            />
+            <button className="primary" disabled={!name.trim()}>
+              Create folder
             </button>
-          </div>
-        ) : (
-          <div className="results__grid">
-            {shownFolders.map((folder) => (
-              <FolderCard
-                key={folder.id}
-                folder={folder}
-                folders={folders}
-                photos={photos}
-                excludedIds={excludedIds}
-                onOpenGallery={setGalleryId}
-              />
-            ))}
-          </div>
-        )}
-
-        <p className="results__footnote">
-          Folders live in this tab only until you export. Original files and their metadata are never modified. Category
-          names come from 22 on-device scene prompts — treat them as suggestions, not facts.
-        </p>
-      </div>
-
-      <GalleryModal folderId={galleryId} onClose={() => setGalleryId(null)} />
-      <DuplicateReviewModal open={dupOpen} onClose={() => setDupOpen(false)} />
-      <SimilarReviewModal open={simOpen} onClose={() => setSimOpen(false)} />
-      <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} />
+          </form>
+        </Modal>
+      )}
+      {(dialog === 'duplicates' || dialog === 'similar') && <Review exact={dialog === 'duplicates'} onClose={close} />}
+      {dialog === 'export' && <ExportModal open onClose={close} />}
     </section>
   );
 }

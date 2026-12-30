@@ -6,7 +6,7 @@ import { importFiles } from '@/features/sorting/sessionController';
 import { useSession } from '@/store/session';
 
 const IMAGE_EXT = /\.(jpe?g|png|webp|avif|heic|heif|gif|bmp|tiff?)$/i;
-const ACCEPT = 'image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif';
+const ACCEPT = 'image/jpeg,image/png,image/webp,image/avif';
 
 export type PickerOptions = { directory?: boolean };
 
@@ -19,7 +19,11 @@ export function openPhotoPicker(options: PickerOptions = {}): void {
     return;
   }
   if (['preparing', 'orbiting', 'absorbing', 'distributing'].includes(phase)) {
-    pushToast({ tone: 'info', title: 'Sorting in progress', detail: 'Cancel the current sort before adding more photos.' });
+    pushToast({
+      tone: 'info',
+      title: 'Sorting in progress',
+      detail: 'Cancel the current sort before adding more photos.',
+    });
     return;
   }
 
@@ -57,7 +61,13 @@ export function openPhotoPicker(options: PickerOptions = {}): void {
         });
       }
       if (files.length === 0) {
-        useSession.getState().pushToast({ tone: 'warning', title: 'No photographs in that folder', detail: 'Supported: JPEG, PNG, WebP, AVIF and browser-decodable HEIC.' });
+        useSession
+          .getState()
+          .pushToast({
+            tone: 'warning',
+            title: 'No photographs in that folder',
+            detail: 'Supported: JPEG, PNG, WebP and AVIF.',
+          });
         return;
       }
     }

@@ -124,6 +124,7 @@ export type Folder = {
   subfolders?: Record<string, string>;
   /** Folder title is meaningful even when empty (user created). */
   userCreated?: boolean;
+  coverId?: string;
 };
 
 export type SortMode = 'smart' | 'category' | 'date' | 'location' | 'date-category' | 'custom';
@@ -133,6 +134,7 @@ export type Preferences = {
   detectExactDuplicates: boolean;
   findSimilar: boolean;
   groupByDate: boolean;
+  flatDates?: boolean;
   useLocation: boolean;
   screenshotsSeparate: boolean;
   reviewUncertain: boolean;

@@ -1,3 +1,4 @@
+/* global window, document */
 /**
  * Visual probe: captures landing/workspace screenshots and reports console
  * errors. Development helper — not part of the test suite.

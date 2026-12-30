@@ -1,3 +1,4 @@
+/* global window */
 import { chromium } from 'playwright';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 

@@ -1,220 +1,159 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Images, Merge, Pencil, Trash2, X } from 'lucide-react';
+import { useState } from 'react';
+import { Ellipsis, FolderOpen, Folder, Image, PenLine, Merge, FolderMinus, FolderInput } from 'lucide-react';
 import { mergeFolders, removeFolder, renameFolder } from '@/features/sorting/edits';
+import type { Folder as Album } from '@/types/photo';
 import { useSession } from '@/store/session';
-import type { Folder, PhotoMeta } from '@/types/photo';
-import { formatCount, pluralize } from '@/utilities/format';
-import { folderIcon } from './folderIcon';
+import { pluralize } from '@/utilities/format';
+import { Modal } from '../ui/Modal';
 
-type Props = {
-  folder: Folder;
-  folders: Folder[];
-  photos: Record<string, PhotoMeta>;
-  excludedIds: Set<string>;
-  onOpenGallery: (folderId: string) => void;
-};
-
-export function FolderCard({ folder, folders, photos, excludedIds, onOpenGallery }: Props) {
-  const setFolders = useSession((s) => s.setFolders);
-  const pushToast = useSession((s) => s.pushToast);
-  const [renaming, setRenaming] = useState(false);
-  const [draft, setDraft] = useState(folder.title);
-  const [mergeOpen, setMergeOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const Icon = folderIcon(folder, photos);
-  const members = useMemo(
-    () => folder.photoIds.map((id) => photos[id]).filter((p): p is PhotoMeta => Boolean(p)),
-    [folder.photoIds, photos],
-  );
-  const visible = members.slice(0, 5);
-  const overflow = members.length - visible.length;
-  const excludedCount = members.filter((p) => excludedIds.has(p.id)).length;
-
-  useEffect(() => {
-    if (renaming) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
-  }, [renaming]);
-
-  useEffect(() => {
-    if (!mergeOpen) return;
-    const onDown = (e: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMergeOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMergeOpen(false);
-    };
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [mergeOpen]);
-
-  const startRename = () => {
-    setDraft(folder.title);
-    setRenaming(true);
+type Props = { folder: Album; open: (cover?: boolean) => void };
+export function FolderCard({ folder, open }: Props) {
+  const { photos, folders, setFolders } = useSession();
+  const [action, choose] = useState(''),
+    [draft, rename] = useState(''),
+    [target, select] = useState('');
+  const { title, photoIds, coverId } = folder;
+  const ids = coverId && photoIds.includes(coverId) ? [coverId, ...photoIds.filter((id) => id !== coverId)] : photoIds;
+  const close = () => {
+    choose('');
+    select('');
   };
-
-  const commitRename = () => {
-    const clean = draft.trim().slice(0, 60);
-    if (!clean || clean === folder.title) {
-      setRenaming(false);
-      return;
-    }
-    setFolders(renameFolder(folders, folder.id, clean));
-    setRenaming(false);
-    pushToast({ tone: 'success', title: 'Folder renamed', detail: `“${folder.title}” is now “${clean}”. Undo is available.` });
+  const apply = () => {
+    if (action === 'Rename') setFolders(renameFolder(folders, folder.id, draft));
+    if (action === 'Merge') setFolders(mergeFolders(folders, folder.id, target));
+    if (action === 'Remove folder') setFolders(removeFolder(folders, folder.id));
+    close();
   };
-
-  const doMerge = (targetId: string) => {
-    const target = folders.find((f) => f.id === targetId);
-    if (!target) return;
-    const count = folder.photoIds.length;
-    setFolders(mergeFolders(folders, folder.id, targetId));
-    setMergeOpen(false);
-    pushToast({
-      tone: 'success',
-      title: 'Folders merged',
-      detail: `${pluralize(count, 'photo')} moved from “${folder.title}” into “${target.title}”. Undo is available.`,
-    });
-  };
-
-  const doRemove = () => {
-    const count = folder.photoIds.length;
-    setFolders(removeFolder(folders, folder.id));
-    pushToast({
-      tone: count > 0 ? 'warning' : 'info',
-      title: count > 0 ? `“${folder.title}” removed` : 'Empty folder removed',
-      detail:
-        count > 0
-          ? `${pluralize(count, 'photo')} moved to Unsorted so nothing is lost. Originals untouched.`
-          : 'No photos were affected.',
-    });
-  };
-
-  const others = folders.filter((f) => f.id !== folder.id);
-
+  const choices = action ? folders.filter((f) => f.id !== folder.id && f.kind !== 'duplicates') : [];
+  const system = folder.kind === 'duplicates';
   return (
-    <article className={`folder-card${members.length === 0 ? ' is-empty' : ''}`} data-folder-id={folder.id}>
-      <header className="folder-card__head">
-        <span className="folder-card__icon" aria-hidden="true">
-          <Icon size={18} strokeWidth={1.6} />
+    <article className="folder-card" data-result={folder.id}>
+      <button className="folder-open" aria-label={'Open ' + title} onClick={() => open()}>
+        <span className={'mosaic n' + Math.min(4, ids.length)}>
+          {ids.slice(0, 4).map((id) => {
+            const p = photos[id],
+              portrait = (p.width ?? 1) < (p.height ?? 1);
+            return <img key={id} src={p.thumbUrl} alt="" loading="lazy" className={portrait ? 'portrait' : ''} />;
+          })}
+          {!ids.length && <FolderOpen />}
+          {ids.length > 4 && <span>+{ids.length - 4}</span>}
         </span>
-        <div className="folder-card__titles">
-          {renaming ? (
-            <form
-              className="folder-card__rename"
-              onSubmit={(e) => {
-                e.preventDefault();
-                commitRename();
+        <span className="caption">
+          <Folder />
+          <span>
+            {title}
+            <small>
+              {pluralize(ids.length, 'photo')}
+              {system ? ' · Exact copies' : ''}
+            </small>
+          </span>
+        </span>
+      </button>
+      <button
+        className="icon more"
+        aria-label={'Options for ' + title}
+        onClick={() => {
+          choose('options');
+          rename(title);
+        }}
+      >
+        <Ellipsis />
+      </button>
+      {action === 'options' && (
+        <Modal size="md" title={title} onClose={close}>
+          <div className="command">
+            <button onClick={() => choose('Rename')}>
+              <PenLine />
+              Rename
+            </button>
+            {!system && (
+              <>
+                <button onClick={() => choose('Merge')} disabled={!choices.length}>
+                  <Merge />
+                  Merge
+                </button>
+                <button
+                  onClick={() => {
+                    close();
+                    open();
+                  }}
+                  disabled={!ids.length}
+                >
+                  <FolderInput />
+                  Move photos
+                </button>
+              </>
+            )}
+            <button
+              disabled={ids.length < 2}
+              onClick={() => {
+                close();
+                open(true);
               }}
             >
+              <Image />
+              Change cover
+            </button>
+            {!system && (
+              <button className="danger" onClick={() => choose('Remove folder')}>
+                <FolderMinus />
+                Remove folder
+              </button>
+            )}
+            {system && <p>Use duplicate review to choose which copies to keep.</p>}
+          </div>
+        </Modal>
+      )}
+      {action && action !== 'options' && (
+        <Modal
+          size="md"
+          title={action}
+          onClose={close}
+          footer={
+            <>
+              <button onClick={close}>Cancel</button>
+              <button
+                className="primary"
+                onClick={apply}
+                disabled={action === 'Rename' ? !draft.trim() : action === 'Merge' && !target}
+              >
+                {action === 'Rename' ? 'Save name' : action}
+              </button>
+            </>
+          }
+        >
+          {action === 'Rename' ? (
+            <label className="stack">
+              Folder name
               <input
-                ref={inputRef}
-                className="input input--compact"
                 value={draft}
-                onChange={(e) => setDraft(e.target.value.slice(0, 60))}
                 maxLength={60}
-                aria-label={`Rename ${folder.title}`}
+                onChange={(e) => rename(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Escape') setRenaming(false);
+                  if (e.key === 'Enter' && draft.trim()) apply();
                 }}
               />
-              <button type="submit" className="icon-btn icon-btn--tiny" aria-label="Save folder name">
-                <Check size={15} strokeWidth={2} aria-hidden="true" />
-              </button>
-              <button type="button" className="icon-btn icon-btn--tiny" aria-label="Cancel rename" onClick={() => setRenaming(false)}>
-                <X size={15} strokeWidth={2} aria-hidden="true" />
-              </button>
-            </form>
+            </label>
+          ) : action === 'Merge' ? (
+            <label className="stack">
+              Merge “{title}” into
+              <select value={target} onChange={(e) => select(e.target.value)}>
+                <option value="">Choose a folder</option>
+                {choices.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.title}
+                  </option>
+                ))}
+              </select>
+            </label>
           ) : (
-            <h3 className="folder-card__title">{folder.title}</h3>
+            <p>
+              Remove “{title}” from the collection? {ids.length > 0 ? 'Its photos will move to Unsorted. ' : ''}Original
+              files stay on disk.
+            </p>
           )}
-          <p className="folder-card__hint">
-            {folder.hint ?? `${pluralize(members.length, 'photo')}`}
-            {excludedCount > 0 && <span className="folder-card__excluded"> · {excludedCount} excluded from export</span>}
-          </p>
-        </div>
-        <span className="mono folder-card__count" aria-label={`${members.length} photos`}>
-          {formatCount(members.length)}
-        </span>
-      </header>
-
-      <button
-        type="button"
-        className="folder-card__mosaic"
-        data-count={Math.min(visible.length, 5)}
-        onClick={() => onOpenGallery(folder.id)}
-        aria-label={`Open ${folder.title} gallery — ${pluralize(members.length, 'photo')}`}
-      >
-        {visible.length === 0 ? (
-          <span className="folder-card__empty">
-            <Icon size={22} strokeWidth={1.4} aria-hidden="true" />
-            <span>Empty folder</span>
-            <small>Move photos here from any gallery.</small>
-          </span>
-        ) : (
-          visible.map((p) => (
-            <span key={p.id} className={`folder-card__tile${excludedIds.has(p.id) ? ' is-excluded' : ''}`}>
-              {p.thumbUrl ? <img src={p.thumbUrl} alt="" loading="lazy" decoding="async" /> : null}
-            </span>
-          ))
-        )}
-        {overflow > 0 && (
-          <span className="folder-card__overflow" aria-hidden="true">
-            +{formatCount(overflow)}
-          </span>
-        )}
-      </button>
-
-      <footer className="folder-card__actions">
-        <button type="button" className="fc-action" onClick={() => onOpenGallery(folder.id)}>
-          <Images size={15} strokeWidth={1.7} aria-hidden="true" />
-          <span>Open</span>
-        </button>
-        <button type="button" className="fc-action" onClick={startRename}>
-          <Pencil size={14} strokeWidth={1.7} aria-hidden="true" />
-          <span>Rename</span>
-        </button>
-        {others.length > 0 && (
-          <div className="fc-merge" ref={menuRef}>
-            <button
-              type="button"
-              className="fc-action"
-              aria-expanded={mergeOpen}
-              aria-haspopup="menu"
-              onClick={() => setMergeOpen((v) => !v)}
-            >
-              <Merge size={14} strokeWidth={1.7} aria-hidden="true" />
-              <span>Merge</span>
-            </button>
-            {mergeOpen && (
-              <div className="fc-merge__menu scroll-slim" role="menu" aria-label={`Merge ${folder.title} into`}>
-                <p className="fc-merge__label">Merge into…</p>
-                {others.map((target) => {
-                  const TargetIcon = folderIcon(target, photos);
-                  return (
-                    <button key={target.id} type="button" role="menuitem" className="fc-merge__item" onClick={() => doMerge(target.id)}>
-                      <TargetIcon size={14} strokeWidth={1.6} aria-hidden="true" />
-                      <span className="fc-merge__name">{target.title}</span>
-                      <span className="mono fc-merge__count">{formatCount(target.photoIds.length)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-        <button type="button" className="fc-action fc-action--danger" onClick={doRemove} aria-label={`Remove folder ${folder.title}`}>
-          <Trash2 size={14} strokeWidth={1.7} aria-hidden="true" />
-          <span>Remove</span>
-        </button>
-      </footer>
+        </Modal>
+      )}
     </article>
   );
 }

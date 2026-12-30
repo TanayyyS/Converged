@@ -20,6 +20,7 @@ type AnalyseOk = {
   width: number;
   height: number;
   thumbBlob: Blob;
+  previewBlob: Blob;
   thumbBitmap: ImageBitmap;
   stats: ColorStats;
   sharpness: number;
@@ -96,7 +97,8 @@ function unsupportedMessage(type: string): string {
   }
   if (type === 'image/gif') return 'Animated GIFs are not supported yet — only still photos.';
   if (type === 'image/svg+xml') return 'SVG graphics are not photographs and are skipped.';
-  if (type.startsWith('image/')) return `${type.replace('image/', '').toUpperCase()} files are not supported by this build.`;
+  if (type.startsWith('image/'))
+    return `${type.replace('image/', '').toUpperCase()} files are not supported by this build.`;
   return 'This file is not a supported image format.';
 }
 
@@ -142,7 +144,10 @@ function rgbaToStats(data: Uint8ClampedArray, size: number): { stats: ColorStats
   for (let i = 0; i < n; i++) varRG += (rg[i] - meanRG) ** 2;
   let varYB = 0;
   for (let i = 0; i < n; i++) varYB += (yb[i] - meanYB) ** 2;
-  const colorfulness = Math.min(1, (Math.sqrt(varRG / n + varYB / n) + 0.3 * Math.sqrt(meanRG ** 2 + meanYB ** 2)) / 1.2);
+  const colorfulness = Math.min(
+    1,
+    (Math.sqrt(varRG / n + varYB / n) + 0.3 * Math.sqrt(meanRG ** 2 + meanYB ** 2)) / 1.2,
+  );
 
   // Sobel edge density on luminance
   let edges = 0;
@@ -150,8 +155,20 @@ function rgbaToStats(data: Uint8ClampedArray, size: number): { stats: ColorStats
   for (let y = 1; y < size - 1; y++) {
     for (let x = 1; x < size - 1; x++) {
       const i = y * size + x;
-      const gx = -lum[i - size - 1] - 2 * lum[i - 1] - lum[i + size - 1] + lum[i - size + 1] + 2 * lum[i + 1] + lum[i + size + 1];
-      const gy = -lum[i - size - 1] - 2 * lum[i - size] - lum[i - size + 1] + lum[i + size - 1] + 2 * lum[i + size] + lum[i + size + 1];
+      const gx =
+        -lum[i - size - 1] -
+        2 * lum[i - 1] -
+        lum[i + size - 1] +
+        lum[i - size + 1] +
+        2 * lum[i + 1] +
+        lum[i + size + 1];
+      const gy =
+        -lum[i - size - 1] -
+        2 * lum[i - size] -
+        lum[i - size + 1] +
+        lum[i + size - 1] +
+        2 * lum[i + size] +
+        lum[i + size + 1];
       const mag = Math.hypot(gx, gy);
       if (mag > 0.35) edges++;
       considered++;
@@ -220,7 +237,10 @@ function computeDHash(data: Uint8ClampedArray, w: number, h: number): string {
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w - 1; x++) {
       const a = data[(y * w + x) * 4] * 0.299 + data[(y * w + x) * 4 + 1] * 0.587 + data[(y * w + x) * 4 + 2] * 0.114;
-      const b = data[(y * w + x + 1) * 4] * 0.299 + data[(y * w + x + 1) * 4 + 1] * 0.587 + data[(y * w + x + 1) * 4 + 2] * 0.114;
+      const b =
+        data[(y * w + x + 1) * 4] * 0.299 +
+        data[(y * w + x + 1) * 4 + 1] * 0.587 +
+        data[(y * w + x + 1) * 4 + 2] * 0.114;
       bits += a > b ? '1' : '0';
     }
   }
@@ -247,13 +267,25 @@ function drawCover(c: OffscreenCanvasRenderingContext2D, src: ImageBitmap, size:
   c.drawImage(src, (size - dw) / 2, (size - dh) / 2, dw, dh);
 }
 
-async function readExif(bytes: ArrayBuffer): Promise<{ date: number | null; gps: { lat: number; lon: number } | null; camera?: string }> {
+async function readExif(
+  bytes: ArrayBuffer,
+): Promise<{ date: number | null; gps: { lat: number; lon: number } | null; camera?: string }> {
   try {
     const out = (await exifr.parse(bytes, {
       tiff: true,
       exif: true,
       gps: true,
-      pick: ['DateTimeOriginal', 'CreateDate', 'ModifyDate', 'GPSLatitude', 'GPSLongitude', 'latitude', 'longitude', 'Make', 'Model'],
+      pick: [
+        'DateTimeOriginal',
+        'CreateDate',
+        'ModifyDate',
+        'GPSLatitude',
+        'GPSLongitude',
+        'latitude',
+        'longitude',
+        'Make',
+        'Model',
+      ],
       reviveValues: true,
     })) as Record<string, unknown> | undefined;
     if (!out) return { date: null, gps: null };
@@ -294,7 +326,12 @@ async function analyse(req: AnalyseRequest): Promise<AnalyseResponse> {
     try {
       bitmap = await createImageBitmap(new Blob([bytes], { type }), { imageOrientation: 'from-image' });
     } catch {
-      return { id, ok: false, code: 'corrupt', message: 'Could not decode this image — it may be corrupted or use an unsupported variant.' };
+      return {
+        id,
+        ok: false,
+        code: 'corrupt',
+        message: 'Could not decode this image — it may be corrupted or use an unsupported variant.',
+      };
     }
 
     const width = bitmap.width;
@@ -305,7 +342,12 @@ async function analyse(req: AnalyseRequest): Promise<AnalyseResponse> {
     }
     if (width * height > MAX_PIXELS) {
       bitmap.close();
-      return { id, ok: false, code: 'too_large', message: `Image is ${width}×${height}; images above 180 megapixels are skipped to protect memory.` };
+      return {
+        id,
+        ok: false,
+        code: 'too_large',
+        message: `Image is ${width}×${height}; images above 180 megapixels are skipped to protect memory.`,
+      };
     }
 
     const THUMB = 192;
@@ -316,6 +358,15 @@ async function analyse(req: AnalyseRequest): Promise<AnalyseResponse> {
     drawCover(tc, bitmap, THUMB);
     const thumbBlob = await thumbCanvas.convertToBlob({ type: 'image/jpeg', quality: 0.82 });
     const thumbBitmap = await createImageBitmap(thumbBlob);
+
+    // Retain the square model input and generate a separate, uncropped display preview.
+    const scale = Math.min(1, 480 / Math.max(width, height));
+    const preview = new OffscreenCanvas(
+      Math.max(1, Math.round(width * scale)),
+      Math.max(1, Math.round(height * scale)),
+    );
+    ctx2d(preview).drawImage(bitmap, 0, 0, preview.width, preview.height);
+    const previewBlob = await preview.convertToBlob({ type: 'image/jpeg', quality: 0.86 });
 
     // 32×32 stats sample
     const S = 32;
@@ -346,6 +397,7 @@ async function analyse(req: AnalyseRequest): Promise<AnalyseResponse> {
       width,
       height,
       thumbBlob,
+      previewBlob,
       thumbBitmap,
       stats,
       sharpness,

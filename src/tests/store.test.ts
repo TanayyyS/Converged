@@ -89,7 +89,14 @@ describe('setDuplicateKeeper', () => {
   function seed() {
     const prefs = { ...DEFAULT_PREFERENCES };
     const photos: PhotoMeta[] = [
-      makePhoto('orig', { name: 'sunset-01.jpg', category: 'sunset', sha256: 'h'.repeat(64), size: 400, dateSource: 'exif', dateTaken: 1000 }),
+      makePhoto('orig', {
+        name: 'sunset-01.jpg',
+        category: 'sunset',
+        sha256: 'h'.repeat(64),
+        size: 400,
+        dateSource: 'exif',
+        dateTaken: 1000,
+      }),
       makePhoto('copy', { name: 'sunset-01 copy.jpg', category: 'sunset', sha256: 'h'.repeat(64), size: 400 }),
       makePhoto('other', { name: 'food-01.jpg', category: 'food', sha256: 'g'.repeat(64), size: 300 }),
     ];
@@ -102,10 +109,34 @@ describe('setDuplicateKeeper', () => {
     store.setCollectionName('Summer');
     store.addPhotos(photos);
     store.setDuplicates(duplicates);
-    const folders = buildFolders({ photos: Object.values(useSession.getState().photos), prefs, duplicates, collectionName: 'Summer' });
+    const folders = buildFolders({
+      photos: Object.values(useSession.getState().photos),
+      prefs,
+      duplicates,
+      collectionName: 'Summer',
+    });
     store.setFolders(folders);
     return folders;
   }
+
+  it('keeps unrelated copies, renamed folders and nested paths when switching keepers', () => {
+    seed();
+    const s = useSession.getState();
+    s.addPhotos([makePhoto('otherCopy', { category: 'food' })]);
+    s.setDuplicates([
+      ...s.duplicates,
+      { id: 'second', hash: 'g', keepId: 'other', photoIds: ['other', 'otherCopy'], reclaimableBytes: 300 },
+    ]);
+    s.setFolders([
+      folder('user', 'Edits', ['orig', 'other'], { subfolders: { orig: 'Day 1' } }),
+      folder('d', 'Copies', ['otherCopy', 'copy'], { kind: 'duplicates' }),
+    ]);
+    s.setDuplicateKeeper('dup_h', 'copy');
+    const [main, copies] = useSession.getState().folders;
+    expect(main.photoIds).toEqual(['copy', 'other']);
+    expect(main.subfolders).toEqual({ copy: 'Day 1' });
+    expect(copies.photoIds).toEqual(['otherCopy', 'orig']);
+  });
 
   it('builds an initial layout with the copy in Duplicates', () => {
     const folders = seed();
@@ -191,7 +222,14 @@ describe('setDuplicateKeeper', () => {
   it('creates the category folder if the new keeper belongs to a folder that does not exist yet', () => {
     const prefs = { ...DEFAULT_PREFERENCES };
     const photos: PhotoMeta[] = [
-      makePhoto('a', { name: 'a.jpg', category: 'food', sha256: 'x'.repeat(64), size: 10, dateSource: 'exif', dateTaken: 1000 }),
+      makePhoto('a', {
+        name: 'a.jpg',
+        category: 'food',
+        sha256: 'x'.repeat(64),
+        size: 10,
+        dateSource: 'exif',
+        dateTaken: 1000,
+      }),
       makePhoto('b', { name: 'b.jpg', category: 'food', sha256: 'x'.repeat(64), size: 10 }),
       makePhoto('c', { name: 'c.jpg', category: 'nature', sha256: 'y'.repeat(64), size: 10 }),
     ];
@@ -199,7 +237,9 @@ describe('setDuplicateKeeper', () => {
     const store = useSession.getState();
     store.setPrefs(prefs);
     store.addPhotos(photos);
-    store.setDuplicates([{ id: 'dup_x', hash: 'x'.repeat(64), photoIds: ['a', 'b'], reclaimableBytes: 10, keepId: 'a' }]);
+    store.setDuplicates([
+      { id: 'dup_x', hash: 'x'.repeat(64), photoIds: ['a', 'b'], reclaimableBytes: 10, keepId: 'a' },
+    ]);
     store.setFolders([
       folder('f_cat_03-nature', 'Nature & Landscapes', ['c']),
       folder('f_duplicates_duplicates', 'Duplicates', ['b'], { kind: 'duplicates' }),

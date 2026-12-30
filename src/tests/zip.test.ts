@@ -30,11 +30,33 @@ function jpegWithExif(): Uint8Array {
   const exifText = Array.from('Exif\0\0GPS-SECRET-46.5N', (c) => c.charCodeAt(0));
   const exifLen = exifText.length + 2;
   return Uint8Array.from([
-    0xff, 0xd8,
-    0xff, 0xe1, (exifLen >> 8) & 0xff, exifLen & 0xff, ...exifText,
-    0xff, 0xda, 0x00, 0x08, 1, 1, 0, 0, 63, 0,
-    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
-    0xff, 0xd9,
+    0xff,
+    0xd8,
+    0xff,
+    0xe1,
+    (exifLen >> 8) & 0xff,
+    exifLen & 0xff,
+    ...exifText,
+    0xff,
+    0xda,
+    0x00,
+    0x08,
+    1,
+    1,
+    0,
+    0,
+    63,
+    0,
+    0x01,
+    0x02,
+    0x03,
+    0x04,
+    0x05,
+    0x06,
+    0x07,
+    0x08,
+    0xff,
+    0xd9,
   ]);
 }
 
@@ -43,8 +65,16 @@ describe('buildZip', () => {
     const bytesA = Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     const bytesB = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 11, 12, 13, 0xff, 0xd9]);
     const photos: Record<string, PhotoMeta> = {
-      a: makePhoto('a', { name: 'sunset-01.jpg', size: bytesA.length, file: makeFile('sunset-01.jpg', 'image/jpeg', bytesA) }),
-      b: makePhoto('b', { name: 'food-01.jpg', size: bytesB.length, file: makeFile('food-01.jpg', 'image/jpeg', bytesB) }),
+      a: makePhoto('a', {
+        name: 'sunset-01.jpg',
+        size: bytesA.length,
+        file: makeFile('sunset-01.jpg', 'image/jpeg', bytesA),
+      }),
+      b: makePhoto('b', {
+        name: 'food-01.jpg',
+        size: bytesB.length,
+        file: makeFile('food-01.jpg', 'image/jpeg', bytesB),
+      }),
     };
     const plan = buildExportPlan({
       collectionName: 'Summer',
@@ -103,7 +133,12 @@ describe('buildZip', () => {
   it('does not strip non-JPEG data even when stripMetadata is on', async () => {
     const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
     const photos: Record<string, PhotoMeta> = {
-      p: makePhoto('p', { name: 'p.png', type: 'image/png', size: png.length, file: makeFile('p.png', 'image/png', png) }),
+      p: makePhoto('p', {
+        name: 'p.png',
+        type: 'image/png',
+        size: png.length,
+        file: makeFile('p.png', 'image/png', png),
+      }),
     };
     const plan = buildExportPlan({ collectionName: 'C', folders: [folder('f', 'F', ['p'])], photos, prefs: PREFS });
     const unzipped = unzipSync(await blobBytes((await buildZip(plan, photos, { stripMetadata: true })).blob));
@@ -111,11 +146,15 @@ describe('buildZip', () => {
   });
 
   it('aborts cleanly when the signal is already aborted', async () => {
-    const photos: Record<string, PhotoMeta> = { a: makePhoto('a', { size: 4, file: makeFile('a.jpg', 'image/jpeg', Uint8Array.from([1, 2, 3, 4])) }) };
+    const photos: Record<string, PhotoMeta> = {
+      a: makePhoto('a', { size: 4, file: makeFile('a.jpg', 'image/jpeg', Uint8Array.from([1, 2, 3, 4])) }),
+    };
     const plan = buildExportPlan({ collectionName: 'C', folders: [folder('f', 'F', ['a'])], photos, prefs: PREFS });
     const controller = new AbortController();
     controller.abort();
-    await expect(buildZip(plan, photos, { stripMetadata: false, signal: controller.signal })).rejects.toBeInstanceOf(ExportAbortedError);
+    await expect(buildZip(plan, photos, { stripMetadata: false, signal: controller.signal })).rejects.toBeInstanceOf(
+      ExportAbortedError,
+    );
   });
 
   it('aborts between files when cancelled mid-export', async () => {
@@ -123,7 +162,12 @@ describe('buildZip', () => {
       a: makePhoto('a', { size: 4, file: makeFile('a.jpg', 'image/jpeg', Uint8Array.from([1, 2, 3, 4])) }),
       b: makePhoto('b', { size: 4, file: makeFile('b.jpg', 'image/jpeg', Uint8Array.from([5, 6, 7, 8])) }),
     };
-    const plan = buildExportPlan({ collectionName: 'C', folders: [folder('f', 'F', ['a', 'b'])], photos, prefs: PREFS });
+    const plan = buildExportPlan({
+      collectionName: 'C',
+      folders: [folder('f', 'F', ['a', 'b'])],
+      photos,
+      prefs: PREFS,
+    });
     const controller = new AbortController();
     const promise = buildZip(plan, photos, {
       stripMetadata: false,
@@ -161,7 +205,7 @@ describe('saveToDirectory', () => {
       name: node.name,
       getDirectoryHandle: async (name: string, opts?: { create?: boolean }) => {
         if (!node.dirs.has(name)) {
-          if (!opts?.create) throw new Error('not found');
+          if (!opts?.create) throw new DOMException('not found', 'NotFoundError');
           node.dirs.set(name, makeNode(name));
         }
         return handleFor(node.dirs.get(name)!);
@@ -218,14 +262,28 @@ describe('saveToDirectory', () => {
     expect(Array.from(nested.files.get('a.jpg')!)).toEqual(Array.from(bytesA));
     expect(Array.from(collection.dirs.get('Food & Drinks')!.files.get('b.jpg')!)).toEqual(Array.from(bytesB));
     expect(onProgress).toHaveBeenLastCalledWith(2, 2, 'Done');
+    await expect(saveToDirectory(handleFor(root) as never, plan, photos, { stripMetadata: false })).rejects.toThrow(
+      'already exists',
+    );
   });
 
   it('throws ExportAbortedError when aborted before writing', async () => {
-    const photos: Record<string, PhotoMeta> = { a: makePhoto('a', { size: 3, file: makeFile('a.jpg', 'image/jpeg', Uint8Array.from([1, 2, 3])) }) };
+    const photos: Record<string, PhotoMeta> = {
+      a: makePhoto('a', { size: 3, file: makeFile('a.jpg', 'image/jpeg', Uint8Array.from([1, 2, 3])) }),
+    };
     const plan = buildExportPlan({ collectionName: 'C', folders: [folder('f', 'F', ['a'])], photos, prefs: PREFS });
     const controller = new AbortController();
     controller.abort();
-    const root = { name: 'root', getDirectoryHandle: async () => ({ name: 'x', getDirectoryHandle: async () => ({}), getFileHandle: async () => ({}) }) };
-    await expect(saveToDirectory(root as never, plan, photos, { stripMetadata: false, signal: controller.signal })).rejects.toBeInstanceOf(ExportAbortedError);
+    const root = {
+      name: 'root',
+      getDirectoryHandle: async () => ({
+        name: 'x',
+        getDirectoryHandle: async () => ({}),
+        getFileHandle: async () => ({}),
+      }),
+    };
+    await expect(
+      saveToDirectory(root as never, plan, photos, { stripMetadata: false, signal: controller.signal }),
+    ).rejects.toBeInstanceOf(ExportAbortedError);
   });
 });

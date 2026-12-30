@@ -70,7 +70,13 @@ function slug(s: string): string {
     .slice(0, 32);
 }
 
-function makeFolder(kind: FolderKind, title: string, idHint: string, usedIds: Set<string>, extra: Partial<Folder> = {}): Folder {
+function makeFolder(
+  kind: FolderKind,
+  title: string,
+  idHint: string,
+  usedIds: Set<string>,
+  extra: Partial<Folder> = {},
+): Folder {
   const base = `f_${kind}_${idHint}`;
   let id = base;
   let n = 2;
@@ -147,7 +153,12 @@ export function buildFolders({ photos, prefs, duplicates, collectionName, custom
 
     let category = photo.category!;
     if (prefs.screenshotsSeparate && photo.isScreenshot) category = 'screenshots';
-    if (prefs.reviewUncertain && photo.categoryResult?.needsReview && !photo.categoryLocked && category !== 'screenshots') {
+    if (
+      prefs.reviewUncertain &&
+      photo.categoryResult?.needsReview &&
+      !photo.categoryLocked &&
+      category !== 'screenshots'
+    ) {
       category = 'needs-review';
     }
     const catTitle = CATEGORY_BY_ID[category].title;
@@ -168,9 +179,13 @@ export function buildFolders({ photos, prefs, duplicates, collectionName, custom
     switch (mode) {
       case 'date': {
         if (day) {
-          add(ensure('date', day.title, day.key, { hint: day.hint }), photo, catTitle);
+          add(ensure('date', day.title, day.key, { hint: day.hint }), photo, prefs.flatDates ? undefined : catTitle);
         } else {
-          add(ensure('date', 'Undated', 'undated', { hint: 'No capture date in EXIF' }), photo, catTitle);
+          add(
+            ensure('date', 'Undated', 'undated', { hint: 'No capture date in EXIF' }),
+            photo,
+            prefs.flatDates ? undefined : catTitle,
+          );
         }
         break;
       }
@@ -197,7 +212,8 @@ export function buildFolders({ photos, prefs, duplicates, collectionName, custom
           break;
         }
         const order = CATEGORY_BY_ID[category].order;
-        const nested = mode === 'smart' && prefs.groupByDate && day && multipleDays ? `${day.title} · ${day.short}` : undefined;
+        const nested =
+          mode === 'smart' && prefs.groupByDate && day && multipleDays ? `${day.title} · ${day.short}` : undefined;
         // Ensure id hint encodes order so folders sort predictably by creation.
         const f = ensure('category', catTitle, `${String(order).padStart(2, '0')}-${category}`, {
           hint: CATEGORY_BY_ID[category].blurb,

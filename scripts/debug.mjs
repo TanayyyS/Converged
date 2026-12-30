@@ -1,3 +1,4 @@
+/* global window, document */
 import { chromium } from 'playwright';
 
 const browser = await chromium.launch({
@@ -12,7 +13,6 @@ const info = await page.evaluate(() => {
   const cam = s.camera;
   const canvas = document.querySelector('.orbital-canvas');
   const r = canvas.getBoundingClientRect();
-  const v = new (window.__THREE?.Vector3 ?? Object)();
   return {
     keys: Object.keys(s),
     zoom: s.zoom,
