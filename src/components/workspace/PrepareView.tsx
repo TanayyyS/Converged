@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { FolderOpen, Plus, SlidersHorizontal } from 'lucide-react';
+import { FolderOpen, Plus, SlidersHorizontal, Images } from 'lucide-react';
 import { openPhotoPicker } from '@/features/import/picker';
-import { startSorting } from '@/features/sorting/sessionController';
+import { startSorting, removeFromSelection } from '@/features/sorting/sessionController';
 import { Modal } from '../ui/Modal';
 import { useSession } from '@/store/session';
 import { formatBytes, pluralize } from '@/utilities/format';
@@ -33,7 +33,7 @@ function Settings({ onClose }: { onClose: () => void }) {
   const mode = prefs.mode;
   return (
     <Modal
-      size="md"
+      size="drawer"
       title="Customise organisation"
       onClose={onClose}
       footer={
@@ -115,11 +115,24 @@ function Settings({ onClose }: { onClose: () => void }) {
           <input type="checkbox" checked={lite} onChange={() => setLite(!lite)} />
         </label>
       )}
+      <details>
+        <summary>About the recognition model</summary>
+        <p className="sub">
+          Converged loads a local CLIP vision model when you organise photos. If the model is unavailable, it uses
+          simpler image cues. Check the results before saving.
+        </p>
+      </details>
     </Modal>
   );
 }
 export function PrepareView() {
   const { photoOrder, photos, prefs, error, demoLoaded } = useSession();
+  const [editing, edit] = useState(false);
+  const [removed, exclude] = useState<string[]>([]);
+  const close = () => {
+    edit(false);
+    exclude([]);
+  };
   const [settings, setSettings] = useState(false);
   const ready = photoOrder.map((id) => photos[id]).filter((p) => p.thumbUrl);
   const count = pluralize(ready.length, 'photo');
@@ -140,9 +153,20 @@ export function PrepareView() {
             ))}
             {ready.length > 8 && <small>+{ready.length - 8}</small>}
           </div>
+          <button className="text edit-selection" onClick={() => edit(true)}>
+            <Images />
+            Review selection
+          </button>
           <div className="method">
             <div>
               <h3>{modes[prefs.mode]}</h3>
+              {prefs.mode === 'smart' &&
+                prefs.detectExactDuplicates &&
+                prefs.findSimilar &&
+                prefs.reviewUncertain &&
+                prefs.screenshotsSeparate &&
+                !prefs.groupByDate &&
+                !prefs.useLocation && <small>Recommended</small>}
               <p>
                 {prefs.mode === 'smart'
                   ? 'Groups photos by subject' + (prefs.detectExactDuplicates ? ' and finds exact duplicates.' : '.')
@@ -169,6 +193,43 @@ export function PrepareView() {
           Choose folder
         </button>
       </div>
+      {editing && (
+        <Modal
+          title="Review selection"
+          onClose={close}
+          footer={
+            <>
+              <button onClick={close}>Cancel</button>
+              <button
+                className="primary"
+                disabled={!removed.length}
+                onClick={() => {
+                  removeFromSelection(removed);
+                  close();
+                }}
+              >
+                Remove {pluralize(removed.length, 'photo')}
+              </button>
+            </>
+          }
+        >
+          <p>Choose photos to remove from this selection. Originals stay untouched.</p>
+          <div className="selection-list">
+            {ready.map((p) => (
+              <label key={p.id}>
+                <img src={p.thumbUrl} alt="" loading="lazy" />
+                {p.name}
+                <input
+                  type="checkbox"
+                  aria-label={'Remove ' + p.name}
+                  checked={removed.includes(p.id)}
+                  onChange={(e) => exclude(e.target.checked ? [...removed, p.id] : removed.filter((id) => id !== p.id))}
+                />
+              </label>
+            ))}
+          </div>
+        </Modal>
+      )}
       {settings && <Settings onClose={() => setSettings(false)} />}
     </section>
   );

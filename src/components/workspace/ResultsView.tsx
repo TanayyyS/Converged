@@ -117,7 +117,7 @@ export function ResultsView() {
           </button>
           <button className="primary" onClick={() => open('export')}>
             <Download />
-            Download organised photos
+            Download organised ZIP
           </button>
         </div>
       </div>

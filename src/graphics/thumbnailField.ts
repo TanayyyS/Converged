@@ -20,7 +20,7 @@ export function deliveries(folders: Folder[], mobile: boolean) {
   const columns = mobile ? 3 : 6;
   const subset = folders.filter((f) => f.photoIds.length).slice(0, columns * (mobile ? 5 : 3));
   const result = [];
-  for (let i = 0; i < subset.length; i += columns) result.push(wave(subset.slice(i, i + columns), mobile ? 12 : 18));
+  for (let i = 0; i < subset.length; i += columns) result.push(wave(subset.slice(i, i + columns), mobile ? 8 : 16));
   return result;
 }
 
@@ -46,6 +46,8 @@ export class Photos {
     return this.images.get(id);
   }
   clear() {
+    this.next = 0;
+    this.delay = 0;
     this.images.clear();
     this.nodes = [];
     this.queue = [];
@@ -66,7 +68,7 @@ export class Photos {
   ) {
     const count = compact ? 8 : wide ? 14 : 10;
     const slots = Math.min(count, ids.length);
-    if (!absorbing && (this.source !== ids || slots !== this.nodes.length)) {
+    if ((!absorbing || !this.nodes.length) && (this.source !== ids || slots !== this.nodes.length)) {
       this.source = ids;
       const available = new Set(ids);
       this.nodes = this.nodes.filter((node) => available.has(node.id)).slice(0, slots);
@@ -80,7 +82,7 @@ export class Photos {
             id: this.queue.shift()!,
             index: i,
             angle,
-            radius: 0.48 + (i % 2) * 0.13,
+            radius: 0.49 + (i % 2) * 0.085,
             age: -i * 0.052,
             spin: 0,
             capture: 0,
@@ -132,9 +134,9 @@ export class Photos {
       const a = node.angle + node.spin + 0.05 * Math.sin(node.age * 0.63 + i);
       const z = Math.sin(a) * r;
       const perspective = 1 / (1 - 0.32 * z);
-      const inclination = (wide ? 0.465 : 0.565) + 0.048 * Math.sin(i * 2.3);
-      const dx = Math.cos(a) * r * (wide ? 1.16 : 0.7);
-      const dy = z * inclination + dx * 0.085 * Math.sin(i * 1.7) - 0.075 * r;
+      const inclination = (wide ? 0.43 : 0.54) + 0.048 * Math.sin(i * 2.3);
+      const dx = Math.cos(a) * r * (wide ? 1.16 : 0.72);
+      const dy = z * inclination + dx * 0.116 - 0.075 * r;
       sprites.push({
         image: img,
         x: x + d * dx * perspective,
@@ -178,7 +180,7 @@ export class Photos {
         v = unit((t - 0.43) / 0.57);
       const angle = Math.atan2(dest.y - cy, dest.x - x) + 0.65 * Math.sin(i * 4) - 0.55;
       const a = angle - 2.8 * (1 - u) ** 2;
-      const r = d * (0.065 + (0.2 + 0.055 * (i % 2)) * u);
+      const r = d * (0.065 + (0.27 + 0.055 * (i % 2)) * u);
       const dx = Math.cos(a) * r,
         dy = Math.sin(a) * r * 0.85;
       const tx = dest.x - x,
@@ -200,7 +202,8 @@ export class Photos {
     c.save();
     c.beginPath();
     c.rect(0, 0, innerWidth, innerHeight);
-    c.arc(x, y + d * 0.056, d * 0.0975, 0, tau);
+    c.moveTo(x + d * 0.129, y);
+    c.arc(x, y, d * 0.129, 0, tau);
     c.clip('evenodd');
     for (const p of sprites.sort((a, b) => a.z - b.z)) {
       const img = p.image;
@@ -209,6 +212,13 @@ export class Photos {
       const w = p.size * Math.min(1, ratio),
         h = p.size * Math.min(1, 1 / ratio);
       c.save();
+      if (p.z < 0) {
+        c.beginPath();
+        c.rect(0, 0, innerWidth, innerHeight);
+        c.moveTo(x + d * 0.302, y);
+        c.arc(x, y, d * 0.302, 0, tau);
+        c.clip('evenodd');
+      }
       c.translate(p.x, p.y);
       c.rotate(p.turn);
       c.globalAlpha = unit(p.opacity);

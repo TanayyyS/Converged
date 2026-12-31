@@ -3,6 +3,7 @@ import { App } from './app/App';
 import './styles/fonts.css';
 import './styles/global.css';
 import './styles/app.css';
+import './styles/landing.css';
 
 const container = document.getElementById('root');
 if (!container) throw new Error('Root element #root is missing from index.html');

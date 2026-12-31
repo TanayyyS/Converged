@@ -149,7 +149,7 @@ progress:indeterminate {
   align-items: center;
   gap: 14px;
   text-align: left;
-  background: #111113e6;
+  background: #181716ef;
   border: 1px solid var(--border);
   border-radius: 16px;
   font-size: 15px;
@@ -211,15 +211,13 @@ progress:indeterminate {
   max-width: 1536px;
   margin: auto;
   padding: 40px var(--pad) 80px;
-  animation: appear 0.55s var(--ease);
+  animation: appear 0.4s var(--ease);
 }
 .summary h1 {
   font-size: clamp(28px, 2.55vw, 40px);
 }
 .summary p {
-  font:
-    400 15px/1.55 'IBM Plex Mono',
-    monospace;
+  font: 400 15px/1.55 var(--reading);
 }
 .reviews,
 .toolbar,
@@ -237,7 +235,7 @@ progress:indeterminate {
   border: none;
   padding: 4px 0;
   font-size: 14px;
-  min-height: 42px;
+  min-height: 44px;
 }
 .filter-toggle.icon {
   display: none;
@@ -268,7 +266,7 @@ progress:indeterminate {
   position: relative;
   border-radius: 16px;
   min-width: 0;
-  background: #101012;
+  background: var(--surface);
   transition: transform 0.22s var(--ease);
 }
 .folder-card:hover {
@@ -304,7 +302,7 @@ progress:indeterminate {
   width: 40px;
   height: 40px;
   margin: auto;
-  color: var(--gold-muted);
+  color: var(--accent);
 }
 .n3 {
   grid-template-columns: 1.35fr 1fr;
@@ -348,9 +346,7 @@ progress:indeterminate {
   color: var(--accent);
 }
 .caption small {
-  font:
-    400 13px/1.6 'IBM Plex Mono',
-    monospace;
+  font: 400 14px/1.6 var(--reading);
   margin-top: 4px;
 }
 .more {
@@ -383,7 +379,7 @@ progress:indeterminate {
   color: var(--text);
   padding: 0;
   background: var(--surface);
-  border: 1px solid #333337;
+  border: 1px solid var(--border);
   border-radius: 20px;
   max-height: 90dvh;
   width: min(740px, 94vw);
@@ -585,9 +581,7 @@ p + .gallery-tools {
   font-size: 14px;
 }
 .export__stats dd {
-  font:
-    400 18px 'IBM Plex Mono',
-    monospace;
+  font: 400 18px var(--reading);
 }
 .tree {
   margin: 16px 0;
@@ -603,7 +597,7 @@ p + .gallery-tools {
 }
 .tree small {
   margin-left: auto;
-  font-family: 'IBM Plex Mono', monospace;
+  font-family: var(--reading);
 }
 .export__skips {
   display: flex;
@@ -725,7 +719,7 @@ p + .gallery-tools {
     width: 30%;
     max-width: 170px;
     text-align: center;
-    font-size: 13px;
+    font-size: 14px;
   }
   .destination strong {
     display: -webkit-box;
@@ -735,7 +729,7 @@ p + .gallery-tools {
     line-height: 1.2;
   }
   .destination small {
-    font-size: 12px;
+    font-size: 14px;
   }
   [data-dest] {
     width: 44px;
@@ -761,7 +755,7 @@ p + .gallery-tools {
     padding-inline: 9px;
   }
   .demo {
-    font-size: 13px;
+    font-size: 14px;
   }
   .prepare {
     padding-block: 14px;
@@ -788,7 +782,7 @@ p + .gallery-tools {
     font-size: 14px;
   }
   .method p {
-    font-size: 13px;
+    font-size: 14px;
   }
   .summary,
   .summary .row {
@@ -801,7 +795,7 @@ p + .gallery-tools {
     gap: 8px;
   }
   .summary p {
-    font-size: 13px;
+    font-size: 14px;
   }
   .summary button {
     min-height: 44px;
@@ -868,8 +862,8 @@ p + .gallery-tools {
     background: transparent;
     right: 2px;
     top: auto;
-    width: 40px;
-    min-height: 40px;
+    width: 44px;
+    min-height: 44px;
     color: white;
   }
   .caption small {
@@ -988,9 +982,6 @@ p + .gallery-tools {
   .method p {
     display: none;
   }
-  .film {
-    display: none;
-  }
 }
 
 [data-dest] {
@@ -1054,7 +1045,7 @@ p + .gallery-tools {
 }
 @media (max-width: 355px) {
   .toolbar .icon {
-    width: 38px;
+    width: 44px;
   }
   .toolbar .row {
     gap: 0;
@@ -1076,5 +1067,217 @@ p + .gallery-tools {
   }
   .choice {
     font-size: 14px;
+  }
+}
+
+.workspace {
+  --pad: clamp(22px, 5vw, 76px);
+}
+.workspace .wrap {
+  max-width: 1536px;
+}
+.workspace .caption,
+.destination strong {
+  font-family: var(--secondary);
+  font-weight: 550;
+}
+.workspace .caption {
+  font-size: clamp(14px, 1.11vw, 17px);
+}
+.workspace button,
+.modal button {
+  min-height: 44px;
+}
+.workspace button.icon,
+.toolbar button.icon {
+  width: 44px;
+}
+.modal--drawer[open] {
+  margin: 0 0 0 auto;
+  width: min(480px, 100%);
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 18px 0 0 18px;
+  animation: drawer 0.28s var(--ease);
+}
+.modal--drawer .modal-body {
+  flex: 1;
+}
+@keyframes drawer {
+  from {
+    translate: 100% 0;
+  }
+}
+.selection-list label {
+  display: grid;
+  grid-template-columns: 70px 1fr 44px;
+  align-items: center;
+  gap: 16px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.selection-list img {
+  width: 70px;
+  height: 62px;
+  object-fit: contain;
+}
+.selection-list input {
+  width: 20px;
+  justify-self: center;
+}
+.prepare .film {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.prepare .film img {
+  width: min(70px, 9vw);
+  height: min(70px, 9vw);
+}
+.prepare .method {
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+  padding-block: 16px;
+}
+.method small {
+  display: inline-block;
+  color: var(--accent);
+}
+.method h3 {
+  display: inline;
+  margin-right: 10px;
+}
+.prepare .edit-selection {
+  font-size: 16px;
+}
+.prepare .preview-field {
+  width: min(410px, 64vw, max(140px, calc(100svh - 565px)));
+}
+.workspace-top .small {
+  font-size: 16px;
+}
+.toolbar input,
+.toolbar select,
+.workspace input:not([type='checkbox']),
+.modal select {
+  font-size: 16px;
+}
+.tile small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .workspace {
+    --pad: 16px;
+  }
+  .workspace-top .small {
+    font-size: 14px;
+    padding-inline: 8px;
+  }
+  .workspace-top:has(.small) .brand {
+    display: none;
+  }
+  .workspace-top:has(.small) .demo {
+    margin-right: auto;
+  }
+  .workspace .toolbar .row {
+    flex-wrap: wrap;
+    justify-content: start;
+  }
+  .workspace .toolbar .small {
+    margin-left: auto;
+  }
+  .method small {
+    display: block;
+  }
+  .modal--drawer[open] {
+    width: 100%;
+    height: auto;
+    max-height: 94dvh;
+    margin: auto 0 0;
+    border-radius: 18px 18px 0 0;
+  }
+  .prepare .row {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .prepare .film img {
+    width: min(60px, 16vw);
+    height: min(60px, 16vw);
+  }
+  .prepare .film {
+    max-width: 300px;
+  }
+  .workspace .caption {
+    min-height: 94px;
+    flex-direction: column;
+    align-items: start;
+  }
+  .workspace .list .caption {
+    justify-content: center;
+  }
+  .workspace .list .folder-open {
+    align-items: center;
+  }
+  .workspace .list .more {
+    bottom: auto;
+  }
+  .workspace .destination {
+    padding-inline: 4px;
+  }
+}
+@media (max-height: 525px) and (min-width: 640px) {
+  .stage {
+    grid-template-rows: auto;
+    min-height: 192px;
+  }
+  .stage:after {
+    display: none;
+  }
+  .sort-field {
+    min-width: 160px;
+    width: 42svh;
+  }
+  .destinations {
+    position: absolute;
+    inset: 0 2%;
+    display: grid;
+    grid-template-columns: repeat(2, 23%);
+    width: auto;
+    justify-content: space-between;
+  }
+  .destination {
+    flex-direction: row;
+    width: auto;
+    max-width: none;
+    text-align: left;
+  }
+  .status {
+    min-height: 100px;
+  }
+  .status p {
+    display: inline;
+  }
+}
+
+@media (max-width: 899px) {
+  .destinations:has(.destination:nth-child(4)) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .destinations:has(.destination:nth-child(4)) .destination {
+    width: auto;
+    max-width: none;
+    padding: 3px;
+    flex-direction: row;
+    gap: 4px;
+  }
+  .destinations:has(.destination:nth-child(4)) [data-dest] {
+    width: 30px;
+    height: 30px;
+  }
+  .destinations:has(.destination:nth-child(4)) small {
+    display: none;
   }
 }

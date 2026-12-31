@@ -11,7 +11,7 @@ import {
   saveToDirectory,
   supportsDirectoryExport,
 } from '@/features/export/zip';
-import { useSession } from '@/store/session';
+import { exportSnapshot, useSession } from '@/store/session';
 import { formatBytes, formatCount, pluralize } from '@/utilities/format';
 
 type Props = { open: boolean; onClose: () => void };
@@ -115,6 +115,7 @@ export function ExportModal({ open, onClose }: Props) {
         setResult(summary);
         pushToast({ tone: 'success', title: 'Export written', detail: `${summary} Originals untouched.` });
       }
+      useSession.setState({ lastExport: exportSnapshot(useSession.getState()) });
     } catch (err) {
       if (err instanceof ExportAbortedError || (err instanceof DOMException && err.name === 'AbortError')) {
         pushToast({
@@ -320,7 +321,7 @@ export function ExportModal({ open, onClose }: Props) {
               <>
                 <div className="export__progress-head">
                   <span className="mono">
-                    WRITING {formatCount(exportState.done)} / {formatCount(exportState.total)}
+                    Writing {formatCount(exportState.done)} / {formatCount(exportState.total)}
                   </span>
                   <span className="mono">{Math.round(progress * 100)}%</span>
                 </div>
