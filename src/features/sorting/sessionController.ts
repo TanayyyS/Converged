@@ -78,7 +78,7 @@ export function notifyDistributed(): void {
 
 function cinematicActive(): boolean {
   const s = useSession.getState();
-  return !s.skipMotion && s.animate && !s.reducedMotion && s.sceneAvailable;
+  return !document.hidden && !s.skipMotion && s.animate && !s.reducedMotion && s.sceneAvailable;
 }
 
 function guessCollectionName(files: File[]): string {
@@ -499,8 +499,7 @@ export async function startSorting(): Promise<void> {
   });
 
   useSession.getState().setPhase('orbiting');
-  sound.arrival();
-  if (cinematicActive()) sound.orbit(0.4);
+  sound.converge();
   const result = await runProcessing(signal).catch((err: unknown) => {
     const message = err instanceof Error ? err.message : 'Unknown processing error';
     if (!signal.aborted) useSession.getState().setError(message);
@@ -520,15 +519,12 @@ export async function startSorting(): Promise<void> {
   }
 
   if (cinematicActive()) {
-    sound.orbit(0.85);
     useSession.getState().setPhase('absorbing');
-    sound.setEnergy(1);
     await waitForHandshake('absorbed', 3200);
     if (signal.aborted) return;
   }
   if (cinematicActive()) {
-    useSession.getState().setPhase('distributing');
-    sound.setEnergy(0.55);
+    useSession.setState({ phase: 'distributing', compactWaves: window.innerWidth < 900 });
     await waitForHandshake('distributed', 9400);
     if (signal.aborted) return;
   }
@@ -543,7 +539,6 @@ function finishSorting(start: number): void {
   s.setTimestamps(start, Date.now());
   s.setPerformance({ totalMs: performance.now() - start });
   s.setProgress({ message: '', ratio: 1 });
-  sound.setEnergy(0.1);
   sound.complete();
 }
 
@@ -562,7 +557,6 @@ export function cancelSorting(): void {
   s.setPhase('idle');
   s.setProgress({ message: '', ratio: 0 });
   s.setError(null);
-  sound.setEnergy(0);
   s.pushToast({ tone: 'info', title: 'Sorting stopped', detail: 'Your photos and originals are untouched.' });
 }
 
@@ -596,7 +590,6 @@ export async function reorganise(): Promise<void> {
     title: 'Folders rebuilt',
     detail: `${folders.length} folders from ${labelled.length} photos.`,
   });
-  sound.land(0);
 }
 
 /* --------------------------------------------------------------------- demo */
@@ -756,7 +749,6 @@ export function clearSession(): void {
     if (url) URL.revokeObjectURL(url);
   }
   s.reset();
-  sound.setEnergy(0);
 }
 
 /** Returns to the landing page but keeps nothing in memory. */
@@ -780,4 +772,18 @@ export function returnToLanding(): void {
 
 export function getLastPhaseAt(): number {
   return lastPhaseAt;
+}
+
+// Apply selection changes only before processing. Never mutate source Files.
+export function removeFromSelection(ids: string[]) {
+  const s = useSession.getState();
+  if (s.stage !== 'workspace' || s.phase !== 'idle' || s.folders.length || !ids.length) return;
+  const photos = { ...s.photos };
+  for (const id of ids) {
+    const url = photos[id]?.thumbUrl;
+    if (url) URL.revokeObjectURL(url);
+    delete photos[id];
+  }
+  const photoOrder = s.photoOrder.filter((id) => photos[id]);
+  useSession.setState({ photos, photoOrder, duplicates: [], similarGroups: [], landedByFolder: {} });
 }

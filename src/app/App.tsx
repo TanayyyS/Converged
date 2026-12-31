@@ -6,7 +6,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Workspace } from '@/components/workspace/Workspace';
 import { filesFromDrop } from '@/features/import/picker';
 import { clearSession, importFiles, skipAnimation, isActivePhase } from '@/features/sorting/sessionController';
-import { useSession } from '@/store/session';
+import { needsWarning, useSession } from '@/store/session';
 
 export function App() {
   const stage = useSession((s) => s.stage);
@@ -25,7 +25,10 @@ export function App() {
           : 'prepare';
   useLayoutEffect(() => {
     if (view !== 'home' || !location.hash) window.scrollTo({ top: 0, behavior: 'instant' });
-    document.querySelector('main')?.focus({ preventScroll: true });
+    if (view !== 'home' || document.activeElement !== document.body)
+      document.querySelector('main')?.focus({ preventScroll: true });
+    if (view === 'home' && location.hash)
+      document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' });
   }, [view]);
   useEffect(() => {
     const mq = matchMedia('(prefers-reduced-motion: reduce)');
@@ -36,7 +39,7 @@ export function App() {
     motion();
     const leave = (e: BeforeUnloadEvent) => {
       const s = useSession.getState();
-      if (s.photoOrder.length && !s.demoLoaded) {
+      if (needsWarning(s)) {
         e.preventDefault();
         e.returnValue = true;
       }
@@ -45,11 +48,24 @@ export function App() {
       setDrag(false);
       delete document.body.dataset.drag;
     };
+    const cancelDrag = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') stop();
+    };
     const over = (e: DragEvent) => {
       if (!e.dataTransfer?.types.includes('Files')) return;
       e.preventDefault();
       if (document.querySelector('dialog[open]') || isActivePhase(useSession.getState().phase)) {
         e.dataTransfer.dropEffect = 'none';
+        return;
+      }
+      if (
+        e.dataTransfer.items.length &&
+        !Array.from(e.dataTransfer.items).some(
+          (item) => item.kind === 'file' && (!item.type || /^image\/(jpeg|png|webp|avif)$/.test(item.type)),
+        )
+      ) {
+        e.dataTransfer.dropEffect = 'none';
+        stop();
         return;
       }
       e.dataTransfer.dropEffect = 'copy';
@@ -62,7 +78,7 @@ export function App() {
     const drop = (e: DragEvent) => {
       e.preventDefault();
       stop();
-      if (document.querySelector('dialog[open]')) return;
+      if (document.querySelector('dialog[open]') || isActivePhase(useSession.getState().phase)) return;
       const files = filesFromDrop(e);
       if (files.length) void importFiles(files);
     };
@@ -71,12 +87,18 @@ export function App() {
     window.addEventListener('dragover', over);
     window.addEventListener('dragleave', out);
     window.addEventListener('drop', drop);
+    window.addEventListener('dragend', stop);
+    window.addEventListener('blur', stop);
+    window.addEventListener('keydown', cancelDrag);
     return () => {
       mq.removeEventListener('change', motion);
       window.removeEventListener('beforeunload', leave);
       window.removeEventListener('dragover', over);
       window.removeEventListener('dragleave', out);
       window.removeEventListener('drop', drop);
+      window.removeEventListener('dragend', stop);
+      window.removeEventListener('blur', stop);
+      window.removeEventListener('keydown', cancelDrag);
     };
   }, []);
   return (

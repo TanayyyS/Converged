@@ -3,7 +3,7 @@ import { FolderOpen, SkipForward } from 'lucide-react';
 import { skipAnimation } from '@/features/sorting/sessionController';
 import { useSession } from '@/store/session';
 import { deliveries } from '@/graphics/thumbnailField';
-import { useViewport } from '@/hooks/useViewport';
+
 import { pluralize } from '@/utilities/format';
 
 export function SortingView() {
@@ -20,8 +20,7 @@ export function SortingView() {
     reducedMotion,
   } = useSession();
   const skip = useSession((s) => s.skipMotion);
-  const { width } = useViewport();
-  const mobile = width < 900;
+  const mobile = useSession((s) => s.compactWaves);
   const waves = useMemo(() => deliveries(folders, mobile), [folders, mobile]);
   const incoming = phase === 'importing',
     releasing = phase === 'distributing',
@@ -59,7 +58,7 @@ export function SortingView() {
                   </div>
                   <div>
                     <strong>{folder.title}</strong>
-                    <small>{pluralize(ids.length, 'photo')}</small>
+                    <small>{pluralize(folder.photoIds.length, 'photo')}</small>
                   </div>
                 </div>
               );
@@ -78,7 +77,7 @@ export function SortingView() {
           {loading
             ? 'Preparing tools on this device. Your photos stay here.'
             : finishing
-              ? 'Finishing your collection'
+              ? pluralize(progress.analysed, 'photo') + ' in your collection'
               : incoming
                 ? progress.analysed + progress.failed + ' of ' + progress.total + ' files read'
                 : progress.classified + ' of ' + progress.analysed + ' photos recognised'}

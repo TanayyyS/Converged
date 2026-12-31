@@ -6,7 +6,7 @@ type Props = {
   onClose: () => void;
   title: string;
   eyebrow?: string;
-  size?: 'md' | 'lg' | 'xl';
+  size?: 'md' | 'lg' | 'xl' | 'drawer';
   children: ReactNode;
   footer?: ReactNode;
 };

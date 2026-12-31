@@ -44,6 +44,8 @@ export type KeeperSnapshot = {
 
 export type SessionState = {
   stage: Stage;
+  lastExport: string | null;
+  compactWaves: boolean;
   waveIndex: number;
   skipMotion: boolean;
   pendingFiles: File[];
@@ -162,6 +164,8 @@ function applyKeeperSnapshot(
 
 export const useSession = create<SessionState>((set) => ({
   stage: 'landing',
+  lastExport: null,
+  compactWaves: false,
   waveIndex: 0,
   skipMotion: false,
   pendingFiles: [],
@@ -209,6 +213,8 @@ export const useSession = create<SessionState>((set) => ({
   reset: () =>
     set({
       stage: 'landing',
+      lastExport: null,
+      compactWaves: false,
       waveIndex: 0,
       skipMotion: false,
       pendingFiles: [],
@@ -470,3 +476,14 @@ export const useSession = create<SessionState>((set) => ({
   setTimestamps: (startedAt, completedAt) =>
     set((s) => ({ startedAt, completedAt: completedAt === undefined ? s.completedAt : completedAt })),
 }));
+
+export function exportSnapshot(s: SessionState) {
+  return JSON.stringify([s.collectionName, s.folders, s.prefs, s.similarGroups.map((group) => group.excludedIds)]);
+}
+export function needsWarning(s: SessionState) {
+  return (
+    !s.demoLoaded &&
+    s.photoOrder.some((id) => s.photos[id].status !== 'failed') &&
+    (s.phase !== 'complete' || s.lastExport !== exportSnapshot(s))
+  );
+}

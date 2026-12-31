@@ -122,7 +122,7 @@ export async function analyseFiles(
     onProgress?: (done: number, total: number) => void;
   },
 ): Promise<void> {
-  const pool = new ImageWorkerPool(options.concurrency ?? defaultPoolSize());
+  const pool = new ImageWorkerPool(Math.min(entries.length, options.concurrency ?? defaultPoolSize()));
   let cursor = 0;
   let done = 0;
   const total = entries.length;

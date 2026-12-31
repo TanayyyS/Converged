@@ -33,7 +33,7 @@ export function WorkspaceTopBar() {
             aria-label="Collection name"
             maxLength={60}
             value={collectionName}
-            disabled={active}
+            disabled={active || phase === 'exporting'}
             onChange={(e) => setCollectionName(e.target.value)}
             onBlur={() => {
               if (!collectionName.trim()) setCollectionName('My collection');
@@ -44,7 +44,7 @@ export function WorkspaceTopBar() {
           <Sound />
           {active ? (
             <button className="small" onClick={cancel}>
-              Cancel
+              {phase === 'importing' ? 'Cancel import' : 'Cancel processing'}
             </button>
           ) : (
             <button disabled={phase === 'exporting'} className="text leave" onClick={() => setConfirm(true)}>
