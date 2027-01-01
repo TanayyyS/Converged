@@ -13,15 +13,17 @@ export function SortingView() {
     modelState,
     modelProgress,
     folders,
+    flightIds,
     landedByFolder,
     photos,
     waveIndex,
     animate,
     reducedMotion,
+    sceneAvailable,
   } = useSession();
   const skip = useSession((s) => s.skipMotion);
   const mobile = useSession((s) => s.compactWaves);
-  const waves = useMemo(() => deliveries(folders, mobile), [folders, mobile]);
+  const waves = useMemo(() => deliveries(folders, mobile, flightIds), [folders, mobile, flightIds]);
   const incoming = phase === 'importing',
     releasing = phase === 'distributing',
     loading = modelState === 'loading' && !incoming;
@@ -82,7 +84,7 @@ export function SortingView() {
                 ? progress.analysed + progress.failed + ' of ' + progress.total + ' files read'
                 : progress.classified + ' of ' + progress.analysed + ' photos recognised'}
         </p>
-        {!skip && animate && !reducedMotion && (
+        {!skip && !incoming && sceneAvailable && animate && !reducedMotion && (
           <button
             className="text"
             onClick={() => {
@@ -90,7 +92,7 @@ export function SortingView() {
             }}
           >
             <SkipForward />
-            Skip animation
+            {finishing ? 'Review results' : 'Skip animation'}
           </button>
         )}
       </div>

@@ -8,7 +8,7 @@ import { openPhotoPicker } from '@/features/import/picker';
 export function Links() {
   return (
     <>
-      <a href="#example">See it work</a>
+      <a href="#example">Photo diary</a>
       <a href="#how">How it works</a>
       <a href="#privacy">Privacy</a>
       <a href="#faq">FAQ</a>
@@ -20,13 +20,16 @@ export function Header() {
     [scrolled, setScrolled] = useState(false),
     [past, setPast] = useState(false);
   const animate = useSession((s) => s.animate),
-    reduced = useSession((s) => s.reducedMotion);
+    reduced = useSession((s) => s.reducedMotion || !s.sceneAvailable);
   const menu = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const actions = document.querySelector('.hero .actions')!;
     const scroll = () => {
       setScrolled(scrollY > 10);
-      setPast(actions.getBoundingClientRect().bottom < 65);
+      setPast(
+        actions.getBoundingClientRect().bottom <=
+          (menu.current?.closest('header')?.getBoundingClientRect().bottom ?? 68),
+      );
     };
     const escape = (e: KeyboardEvent) => {
       if (open && e.key === 'Escape') {

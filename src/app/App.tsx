@@ -1,3 +1,4 @@
+import { sound } from '@/audio/soundEngine';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { OrbitalStage } from '@/components/graphics/OrbitalStage';
 import { Landing } from '@/components/landing/Landing';
@@ -26,11 +27,18 @@ export function App() {
   useLayoutEffect(() => {
     if (view !== 'home' || !location.hash) window.scrollTo({ top: 0, behavior: 'instant' });
     if (view !== 'home' || document.activeElement !== document.body)
-      document.querySelector('main')?.focus({ preventScroll: true });
+      document.querySelector<HTMLElement>(view === 'results' ? '.results h1' : 'main')?.focus({ preventScroll: true });
     if (view === 'home' && location.hash)
       document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' });
   }, [view]);
   useEffect(() => {
+    if (sound.restore()) useSession.setState({ soundOn: true });
+    const cues = useSession.subscribe((s, prev) => {
+      if (s.toasts !== prev.toasts && s.toasts.at(-1)?.tone === 'error' && s.toasts.at(-1) !== prev.toasts.at(-1))
+        sound.error();
+      if (s.phase === 'complete' && prev.phase === 'complete' && s.folders !== prev.folders)
+        sound.edit(s.future.length > prev.future.length);
+    });
     const mq = matchMedia('(prefers-reduced-motion: reduce)');
     const motion = () => {
       useSession.getState().setReducedMotion(mq.matches);
@@ -91,6 +99,7 @@ export function App() {
     window.addEventListener('blur', stop);
     window.addEventListener('keydown', cancelDrag);
     return () => {
+      cues();
       mq.removeEventListener('change', motion);
       window.removeEventListener('beforeunload', leave);
       window.removeEventListener('dragover', over);

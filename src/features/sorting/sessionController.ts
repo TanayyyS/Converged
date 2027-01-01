@@ -5,10 +5,11 @@
  * Processing and animation are deliberately decoupled: the analysis pipeline
  * never waits for a frame, and the cinematic timeline never blocks results.
  * They meet at two points only:
- *   • results ready  → animation may begin absorption
- *   • absorption done → results may be distributed to folders
+ *   • results ready → finish any remaining capture or go straight to review
+ *   • capture done → distribute representatives to the assigned folders
  * Watchdogs guarantee those handshakes can never deadlock the app.
  */
+import { representatives } from './representatives';
 import { sound } from '@/audio/soundEngine';
 import { ClassifierClient } from '@/features/classification/client';
 import { classifyPhoto } from '@/features/classification/classify';
@@ -44,6 +45,7 @@ export function isActivePhase(phase: Phase): boolean {
 }
 
 export function skipAnimation() {
+  sound.fade();
   useSession.setState({ skipMotion: true });
   notifyAbsorbed();
   notifyDistributed();
@@ -161,6 +163,8 @@ export async function importFiles(
     return;
   }
   useSession.setState({ skipMotion: false });
+  sound.fade();
+  sound.tick();
   const hadResults = current.folders.length > 0;
   if (hadResults) {
     current.pushToast({
@@ -205,7 +209,7 @@ export async function importFiles(
     similarGroups: hadResults ? [] : current.similarGroups,
     landedByFolder: {},
     collectionName:
-      current.stage === 'landing' || current.photoOrder.length === 0
+      current.photoOrder.length === 0
         ? opts.demo
           ? 'Sample collection (demo)'
           : guessCollectionName(files)
@@ -232,6 +236,10 @@ export async function importFiles(
       {
         signal,
         onResult: (id, result) => {
+          if (signal.aborted) {
+            if (result.ok) result.thumbBitmap.close();
+            return;
+          }
           applyAnalysis(id, result);
           if (!result.ok) failedCount++;
           doneCount++;
@@ -246,7 +254,8 @@ export async function importFiles(
       },
     );
   } catch (err) {
-    useSession.getState().setError(err instanceof Error ? err.message : 'Import failed unexpectedly.');
+    if (!signal.aborted)
+      useSession.getState().setError(err instanceof Error ? err.message : 'Import failed unexpectedly.');
   }
 
   if (signal.aborted) {
@@ -356,6 +365,7 @@ function ensureModel(): Promise<boolean> {
       return ok;
     })
     .catch(() => {
+      if (client !== classifier) return false;
       useSession.getState().setModel('unavailable', 0, 'The on-device model could not start.');
       modelLoad = null;
       return false;
@@ -462,6 +472,9 @@ async function runProcessing(signal: AbortSignal): Promise<ProcessingResult> {
     duplicates: dupGroups,
     collectionName: useSession.getState().collectionName,
   });
+  // Choose real covers from the same representative set used for the plunge.
+  const sampled = new Set(useSession.getState().flightIds);
+  for (const f of folders) f.coverId = f.photoIds.find((id) => sampled.has(id)) ?? f.coverId;
   useSession.getState().setFolders(folders, { history: false });
   useSession.getState().setPerformance({ engine, classificationMs: performance.now() - classStart });
   return { ok: folders.length > 0, engine, folders };
@@ -484,7 +497,7 @@ export async function startSorting(): Promise<void> {
   sortAbort = new AbortController();
   const signal = sortAbort.signal;
 
-  useSession.setState({ waveIndex: 0 });
+  useSession.setState({ waveIndex: 0, flightIds: representatives(ready, window.innerWidth < 900 || s.lightweight) });
   const start = performance.now();
   lastPhaseAt = Date.now();
   useSession.getState().resetLanding();
@@ -499,7 +512,8 @@ export async function startSorting(): Promise<void> {
   });
 
   useSession.getState().setPhase('orbiting');
-  sound.converge();
+  if (cinematicActive()) sound.capture();
+  else sound.tick();
   const result = await runProcessing(signal).catch((err: unknown) => {
     const message = err instanceof Error ? err.message : 'Unknown processing error';
     if (!signal.aborted) useSession.getState().setError(message);
@@ -520,10 +534,11 @@ export async function startSorting(): Promise<void> {
 
   if (cinematicActive()) {
     useSession.getState().setPhase('absorbing');
-    await waitForHandshake('absorbed', 3200);
+    await waitForHandshake('absorbed', 5500);
     if (signal.aborted) return;
   }
   if (cinematicActive()) {
+    sound.shuffle();
     useSession.setState({ phase: 'distributing', compactWaves: window.innerWidth < 900 });
     await waitForHandshake('distributed', 9400);
     if (signal.aborted) return;
@@ -546,6 +561,7 @@ function finishSorting(start: number): void {
 export function cancelSorting(): void {
   if (!isActivePhase(useSession.getState().phase)) return;
   useSession.setState({ skipMotion: false });
+  sound.cancel();
   sortAbort?.abort();
   absorbedWaiter?.();
   distributedWaiter?.();
@@ -553,7 +569,7 @@ export function cancelSorting(): void {
   distributedWaiter = null;
 
   const s = useSession.getState();
-  useSession.setState({ folders: [], waveIndex: 0 });
+  useSession.setState({ folders: [], waveIndex: 0, flightIds: [] });
   s.setPhase('idle');
   s.setProgress({ message: '', ratio: 0 });
   s.setError(null);
@@ -562,7 +578,10 @@ export function cancelSorting(): void {
 
 /** Cancels an in-flight import (worker pool is terminated by the abort signal). */
 export function cancelImport(): void {
-  if (useSession.getState().importing) importAbort?.abort();
+  if (useSession.getState().importing) {
+    sound.cancel();
+    importAbort?.abort();
+  }
 }
 
 /** Re-runs the organiser after preference changes (from the results view). */
@@ -733,6 +752,7 @@ export async function loadDemo(): Promise<void> {
 /** Releases every resource held by the session. Originals on disk are never touched. */
 export function clearSession(): void {
   importAbort?.abort();
+  sound.fade();
   importAbort = null;
   sortAbort?.abort();
 

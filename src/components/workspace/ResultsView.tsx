@@ -104,7 +104,7 @@ export function ResultsView() {
     <section className="results">
       <div className="between summary">
         <div>
-          <h1>Your photos are organised.</h1>
+          <h1 tabIndex={-1}>Your photos are organised.</h1>
           <p>
             {pluralize(valid.length, 'photo')} · {pluralize(folders.length, 'folder')} ·{' '}
             {formatBytes(valid.reduce((n, p) => n + p.size, 0))}

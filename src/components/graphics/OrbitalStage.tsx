@@ -1,9 +1,11 @@
+import { representatives } from '@/features/sorting/representatives';
 import { useLayoutEffect, useRef } from 'react';
 import { destinations } from '@/components/workspace/settlement';
+import { Sound } from '@/components/ui/Sound';
 import { Logo } from '@/components/brand/Logo';
 import { camera, duration, horizon, type Field } from '@/graphics/blackhole';
-import { firstVisit, inspectTime } from '@/animation/intro';
-import { Photos, deliveries, type Wave } from '@/graphics/thumbnailField';
+import { opening } from '@/animation/intro';
+import { Photos, deliveries, type Target, type Wave } from '@/graphics/thumbnailField';
 import { notifyAbsorbed, notifyDistributed, skipAnimation } from '@/features/sorting/sessionController';
 import { sound } from '@/audio/soundEngine';
 import { useSession } from '@/store/session';
@@ -21,8 +23,7 @@ export function OrbitalStage() {
     const body = document.body;
     const cards = new Photos();
     let renderer: ReturnType<typeof horizon>;
-    let started = 0,
-      wait = 0,
+    let hiddenAt = 0,
       raf = 0,
       last = 0,
       clock = 0,
@@ -31,64 +32,53 @@ export function OrbitalStage() {
       pull = 0,
       slow = 0,
       quality = 1;
-    let frozen = inspectTime(),
-      t = frozen ?? (firstVisit() ? 0 : duration);
+    const params = new URLSearchParams(location.search);
+    const pose = import.meta.env.DEV && params.has('pose') ? Number(params.get('pose')) : undefined;
+    if (pose !== undefined) clock = pose;
     let field: Field | undefined,
       waveIndex = 0,
       waves: Wave[] = [],
       ids: string[] = [],
-      source: unknown;
+      captureTime = 0,
+      compact = false;
     let disposed = false,
-      silent = false,
       lastDraw = 0,
       lastSize = 0;
     const request = () => {
       if (!disposed && !raf && !document.hidden) raf = requestAnimationFrame(frame);
     };
-    const settle = () => {
-      frozen = undefined;
-      t = duration;
-      clearTimeout(wait);
-      delete body.dataset.intro;
-      if (mark.contains(document.activeElement)) document.querySelector('main')?.focus({ preventScroll: true });
-      mark.hidden = true;
-      request();
-    };
-    const begin = () => {
-      body.dataset.intro = 'opening';
-      mark.hidden = false;
-      clearTimeout(wait);
-      started = performance.now();
-      silent = false;
-      if (frozen === undefined) wait = window.setTimeout(settle, 4250);
-      request();
-    };
+    const intro = opening(mark, request);
+    const video = mark.querySelector('video')!;
     const replay = () => {
+      if (useSession.getState().reducedMotion) return;
+      history.replaceState(null, '', location.pathname + location.search);
       window.scrollTo({ top: 0, behavior: 'instant' });
-      if (!renderer || useSession.getState().reducedMotion) return;
       useSession.getState().setAnimate(true);
-      frozen = undefined;
-      t = 0;
-      begin();
-      mark.querySelector('button')?.focus({ preventScroll: true });
-    };
-    const interrupt = () => {
-      if (t < duration) settle();
+      clock = 0;
+      intro.replay();
     };
     const hide = () => {
       if (document.hidden) {
-        interrupt();
-        if (workspaceHoleMode(useSession.getState().phase) === 'sorting') skipAnimation();
+        hiddenAt = performance.now();
+        intro.suspend();
+        sound.fade();
         cancelAnimationFrame(raf);
         raf = 0;
-      } else request();
+      } else {
+        last = performance.now();
+        entered += last - hiddenAt;
+        request();
+      }
     };
     const fallback = () => {
+      sound.fade();
+      if (workspaceHoleMode(useSession.getState().phase) === 'sorting') skipAnimation();
       renderer?.dispose();
       renderer = undefined;
       canvas.hidden = true;
       body.dataset.poster = 'true';
-      settle();
+      useSession.getState().setSceneAvailable(false);
+      request();
     };
     const lost = (e: Event) => {
       e.preventDefault();
@@ -104,67 +94,92 @@ export function OrbitalStage() {
       request();
     }
     function frame(now: number) {
+      // Use the presentation timestamp shared by all callbacks on this refresh.
       raf = 0;
       const state = useSession.getState();
       const { stage, photos, photoOrder, animate, reducedMotion } = state;
       const landing = stage === 'landing',
         mobile = innerWidth < 900;
-      const mode = workspaceHoleMode(state.phase);
-      const still = reducedMotion || !animate || (!landing && state.skipMotion);
-      const moving = !landing && (mode === 'sorting' || state.phase === 'importing') && !still;
+      const mode = landing ? 'prepare' : workspaceHoleMode(state.phase);
+      const still = reducedMotion || !animate;
+      const bypass = !landing && state.skipMotion;
+      const moving = !landing && mode === 'sorting' && !still && !bypass && state.sceneAvailable;
       const gap = now - last,
-        dt = Math.min(0.055, Math.max(0, gap / 1000));
-      if (!still && frozen === undefined && gap > 32 && gap < 180 && ++slow > 18) {
-        quality = Math.max(0.7, quality - 0.1);
+        dt = last ? Math.max(0, gap / 1000) : 0;
+      if (!still && last && pose === undefined && gap > 37 && gap < 300 && ++slow > 18) {
+        quality = Math.max(0.62, quality - 0.1);
         slow = 0;
       }
       last = now;
-      if (!still && frozen === undefined) clock += dt;
+
       if (phase !== stage + state.phase) {
         phase = stage + state.phase;
         entered = now;
         if (landing || state.phase === 'importing') destinations.clear();
-        if (landing || mode === 'complete' || state.phase === 'idle') {
+        if (landing || mode !== 'sorting' || state.phase === 'orbiting') {
           cards.clear();
           waves = [];
           ids = [];
-          source = undefined;
+          captureTime = 0;
+        }
+        if (moving && !ids.length) {
+          compact = mobile || state.lightweight;
+          // Repeated shots should not crowd out the rest of a large trip.
+          ids = state.flightIds.length
+            ? state.flightIds
+            : representatives(
+                photoOrder.map((id) => photos[id]),
+                compact,
+              );
+          state.setPerformance({ peakAnimated: ids.length });
         }
         if (state.phase === 'distributing') {
           destinations.clear();
-          waves = deliveries(state.folders, state.compactWaves);
+          waves = deliveries(state.folders, state.compactWaves, state.flightIds);
           waveIndex = 0;
         }
       }
-      if (!landing || still) interrupt();
-      if (t < duration) {
-        t = frozen ?? Math.max(0, (now - started) / 1000);
-        if (t > 1.28 && !silent) {
-          sound.converge();
-          silent = true;
-        }
-        mark.style.setProperty('--brand-opacity', String(Math.min(1, t / 0.16, Math.max(0, (0.76 - t) / 0.32))));
-        if (t >= 3.2 && body.dataset.intro !== 'reveal') body.dataset.intro = 'reveal';
-        if (t >= duration) settle();
+      if (!landing || still) intro.interrupt();
+      const t = intro.tick(now);
+      // Compile and rasterise the actual starting pose during the prelude.
+      // Avoid competing with playback for GPU time while the film is visible.
+      // The opaque film covers this already-painted canvas. Keeping it
+      // composited avoids a blank handoff when ended precedes the next RAF.
+      if (
+        intro.active &&
+        !intro.paused &&
+        field &&
+        lastSize > 0 &&
+        lastSize === camera(field, innerWidth, innerHeight, t).d
+      ) {
+        request();
+        return;
       }
       const el = document.querySelector<HTMLElement>('[data-field]');
       overlay.hidden = !moving;
       if (!el || mode === 'complete') {
         canvas.hidden = overlay.hidden = true;
+        last = 0;
         return;
       }
       const rect = el.getBoundingClientRect(),
         w = innerWidth,
         h = innerHeight;
-      if (rect.bottom < 0 || rect.top > h) {
+      if (t >= duration && (rect.bottom < 0 || rect.top > h)) {
         canvas.hidden = overlay.hidden = true;
+        last = 0;
         if (moving) skipAnimation();
         return;
       }
+      if (!still && pose === undefined && !intro.active) clock += dt;
+      if (intro.active) clock = 0;
       const target = {
         x: rect.left + rect.width / 2,
-        y: rect.top + rect.height / 2,
-        d: Math.min(rect.width, rect.height) * (landing ? 1 : mode === 'prepare' ? 0.77 : 0.6),
+        y: rect.top + rect.height / 2 + (landing ? 7 : 0),
+        d: Math.min(
+          w * (mobile ? (landing ? 0.372 : 0.337) : 0.356),
+          Math.min(rect.width, rect.height) * (landing ? 0.93 : mode === 'prepare' ? 0.77 : 0.6),
+        ),
       };
       const blend = still || landing || !renderer ? 1 : 1 - Math.exp(-dt * 8);
       pull += (Number(body.hasAttribute('data-drag') || state.phase === 'absorbing') - pull) * blend;
@@ -176,7 +191,7 @@ export function OrbitalStage() {
       const height = full ? h : Math.ceil(f.d * 1.5),
         top = full ? 0 : f.y - height / 2;
       const dpr =
-        Math.min(devicePixelRatio || 1, state.lightweight ? 1 : 1.85, Math.sqrt(1800000 / (w * height))) * quality;
+        Math.min(devicePixelRatio || 1, state.lightweight ? 1 : 1.85, Math.sqrt(1750000 / (w * height))) * quality;
       canvas.hidden = false;
       canvas.style.height = height + 'px';
       canvas.style.top = top + scrollY + 'px';
@@ -191,8 +206,13 @@ export function OrbitalStage() {
         // Move photos every animation frame but avoid re-shading the entire
         // disk at that rate while the classifier is using the CPU.
         const active = t < duration || Math.abs(lastSize - f.d) > 0.3 || still || state.phase === 'absorbing';
-        if (active || now - lastDraw >= (moving ? 48 : 30) || frozen !== undefined) {
-          renderer.draw({ ...f, y: f.y - top }, clock, t, pull, dpr);
+        if (active || now - lastDraw >= (moving ? 48 : 30) || pose !== undefined) {
+          try {
+            renderer.draw({ ...f, y: f.y - top }, clock, pull, dpr);
+          } catch {
+            fallback();
+            return;
+          }
           lastSize = f.d;
           lastDraw = now;
         }
@@ -201,7 +221,9 @@ export function OrbitalStage() {
         el.style.setProperty('--diameter', target.d + 'px');
         el.classList.add('poster');
       }
-      if (!still && (renderer || moving) && frozen === undefined) request();
+      if (t < duration ? !intro.paused || video.readyState < 2 : !still && (renderer || moving) && pose === undefined)
+        request();
+      else last = 0;
       if (!moving || !ctx) return;
       const ratio = Math.min(devicePixelRatio, 1.5);
       if (overlay.width !== Math.round(w * ratio) || overlay.height !== Math.round(h * ratio)) {
@@ -211,23 +233,30 @@ export function OrbitalStage() {
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       ctx.clearRect(0, 0, w, h);
       const elapsed = (now - entered) / 1000;
-      const orbit = { ...field, d: field.d / 0.6 };
+
       if (state.phase === 'distributing') {
         const wave = waves[waveIndex];
         if (!wave) {
           notifyDistributed();
           return;
         }
-        const targets = new Map<string, { x: number; y: number }>();
+        const targets = new Map<string, Target>();
         for (const item of document.querySelectorAll<HTMLElement>('[data-dest]')) {
           const box = item.getBoundingClientRect();
           destinations.set(item.dataset.dest!, item.parentElement!.getBoundingClientRect());
-          targets.set(item.dataset.dest!, { x: box.left + box.width / 2, y: box.top + box.height / 2 });
+          targets.set(item.dataset.dest!, {
+            size: box.width,
+            x: box.left + box.width / 2,
+            y: box.top + box.height / 2,
+          });
         }
-        cards.release(ctx, orbit, photos, wave, elapsed, targets, (folder, id) => {
-          if (!state.landedByFolder[folder]?.includes(id)) state.recordLanding(folder, id);
+        cards.release(ctx, field, photos, wave, elapsed, clock, targets, (folder, id) => {
+          if (!state.landedByFolder[folder]?.includes(id)) {
+            state.recordLanding(folder, id);
+            sound.paper();
+          }
         });
-        if (elapsed > wave.duration + 0.12) {
+        if (elapsed > wave.duration + 0.36) {
           if (++waveIndex >= waves.length) {
             notifyDistributed();
             return;
@@ -235,40 +264,30 @@ export function OrbitalStage() {
           entered = now;
           useSession.setState({ waveIndex });
         }
-      } else if (mode === 'sorting' || state.phase === 'importing') {
-        const key = state.phase === 'importing' ? photos : photoOrder;
-        if (source !== key) {
-          ids = photoOrder.filter((id) => photos[id].thumbUrl);
-          source = key;
-        }
-        const absorbing = state.phase === 'absorbing';
-        const count = cards.orbit(
-          ctx,
-          orbit,
-          photos,
-          ids,
-          dt,
-          elapsed,
-          absorbing,
-          mobile || state.lightweight || quality < 0.8,
-          !mobile,
-          state.phase === 'orbiting',
-        );
-        if (state.performance.peakAnimated < count) state.setPerformance({ peakAnimated: count });
-        if (absorbing && elapsed > 1.32) notifyAbsorbed();
+      } else {
+        const ready = state.phase === 'absorbing';
+        captureTime += Math.min(dt, Math.max(0, (now - entered) / 1000));
+        const captured = cards.capture(ctx, field, photos, ids, captureTime, compact, clock);
+        if (ready && captured) notifyAbsorbed();
       }
     }
     if (!ctx) useSession.getState().setSceneAvailable(false);
     canvas.hidden = overlay.hidden = true;
     const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-    if (memory !== undefined && memory <= 2 && frozen === undefined) fallback();
-    else init();
-    if (t < duration) begin();
+    if (memory !== undefined && memory <= 2) useSession.getState().setLightweight(true);
+    init();
     const observer = new ResizeObserver(request);
     observer.observe(body);
-    const unsubscribe = useSession.subscribe(request);
-    const events = ['wheel', 'touchmove', 'keydown', 'dragenter', 'dragover', 'hashchange', 'skip-intro'];
-    events.forEach((e) => window.addEventListener(e, interrupt, { passive: true }));
+    const unsubscribe = useSession.subscribe((s, prev) => {
+      if (
+        s.stage !== prev.stage ||
+        s.phase !== prev.phase ||
+        s.animate !== prev.animate ||
+        s.reducedMotion !== prev.reducedMotion ||
+        s.skipMotion !== prev.skipMotion
+      )
+        request();
+    });
     window.addEventListener('replay-intro', replay);
     window.addEventListener('resize', request);
     window.addEventListener('scroll', request);
@@ -277,15 +296,16 @@ export function OrbitalStage() {
     void document.fonts.ready.then(request);
     return () => {
       disposed = true;
-      clearTimeout(wait);
+
       cancelAnimationFrame(raf);
       delete body.dataset.intro;
       delete body.dataset.poster;
       renderer?.dispose();
+      sound.dispose();
       cards.clear();
       observer.disconnect();
       unsubscribe();
-      events.forEach((e) => window.removeEventListener(e, interrupt));
+      intro.destroy();
       window.removeEventListener('replay-intro', replay);
       window.removeEventListener('resize', request);
       window.removeEventListener('scroll', request);
@@ -298,10 +318,11 @@ export function OrbitalStage() {
       <canvas className="cosmos" ref={surface} aria-hidden="true" />
       <canvas className="photo-layer" ref={photosLayer} aria-hidden="true" />
       <div className="intro" ref={introMark} hidden>
+        <video muted playsInline preload="auto" aria-hidden="true" />
         <div aria-hidden="true">
           <Logo />
         </div>
-        <button onClick={() => window.dispatchEvent(new Event('skip-intro'))}>Skip intro</button>
+        <Sound />
       </div>
     </>
   );

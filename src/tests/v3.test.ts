@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { removeFromSelection } from '@/features/sorting/sessionController';
 import { exportSnapshot, needsWarning, useSession } from '@/store/session';
-import { deliveries } from '@/graphics/thumbnailField';
-import { camera, duration } from '@/graphics/blackhole';
+import { deliveries, flight, tip } from '@/graphics/thumbnailField';
+import { camera, duration, prelude, revealAt } from '@/graphics/blackhole';
 import { makePhoto } from './helpers';
 
 describe('selection lifecycle', () => {
@@ -54,4 +54,39 @@ it('caps the moving sample and keeps assignments and full folder counts', () => 
       for (const shot of shots) expect(folders[+shot.folderId].photoIds).toContain(shot.id);
     }
   }
+});
+
+it('fits the full shadow before revealing the page', () => {
+  expect(revealAt - prelude).toBe(11);
+  for (const [w, h] of [
+    [1440, 900],
+    [1366, 768],
+    [390, 844],
+    [360, 800],
+  ]) {
+    const { x, y, d } = camera({ x: 0, y: 0, d: 0 }, w, h, revealAt);
+    expect(y - 0.64 * d).toBeGreaterThan(0);
+    expect(y + 0.61 * d).toBeLessThan(h);
+    expect(x - d).toBeGreaterThan(0);
+    expect(x + d).toBeLessThan(w);
+  }
+});
+
+it('feeds a shrinking upright print from the left tip through a far pass to the aperture', () => {
+  expect(flight(0)).toMatchObject({ ...tip, size: 1, opacity: 1 });
+  let back = false,
+    frontAgain = false;
+  for (let i = 1; i <= 1000; i++) {
+    const prev = flight((i - 1) / 1000),
+      p = flight(i / 1000);
+    expect(p.size).toBeLessThan(prev.size);
+    expect(Math.abs(p.turn)).toBeLessThan(0.13);
+    expect(Math.hypot(p.x - prev.x, p.y - prev.y)).toBeLessThan(0.014);
+    if (p.behind) back = true;
+    if (back && !p.behind && p.opacity === 1) frontAgain = true;
+  }
+  expect(frontAgain).toBe(true);
+  const end = flight(1);
+  expect(Math.hypot(end.x, end.y)).toBeCloseTo(0);
+  expect(end.size + end.opacity).toBe(0);
 });

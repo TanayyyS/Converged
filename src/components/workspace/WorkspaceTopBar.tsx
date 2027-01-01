@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Trash2 } from 'lucide-react';
 import { Logo } from '../brand/Logo';
 import { Sound } from '../ui/Sound';
 import { Modal } from '../ui/Modal';
@@ -18,8 +18,11 @@ export function WorkspaceTopBar() {
             <button
               className="icon"
               disabled={phase === 'exporting'}
-              aria-label="Leave collection"
-              onClick={() => setConfirm(true)}
+              aria-label="Back to homepage"
+              onClick={() => {
+                history.replaceState(null, '', location.pathname);
+                useSession.getState().setStage('landing');
+              }}
             >
               <ArrowLeft />
             </button>
@@ -47,8 +50,13 @@ export function WorkspaceTopBar() {
               {phase === 'importing' ? 'Cancel import' : 'Cancel processing'}
             </button>
           ) : (
-            <button disabled={phase === 'exporting'} className="text leave" onClick={() => setConfirm(true)}>
-              Clear collection
+            <button
+              disabled={phase === 'exporting'}
+              aria-label="Clear collection"
+              className="text leave"
+              onClick={() => setConfirm(true)}
+            >
+              <Trash2 /> <span>Clear collection</span>
             </button>
           )}
         </div>

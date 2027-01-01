@@ -156,6 +156,7 @@ export default defineConfig({
     headers: isolationHeaders,
   },
   build: {
+    outDir: process.env.CONVERGED_BUILD || 'dist',
     target: 'es2022',
     sourcemap: false,
     chunkSizeWarningLimit: 900,

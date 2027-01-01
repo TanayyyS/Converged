@@ -1,144 +1,234 @@
 import { useState } from 'react';
-import { Images, Cpu, Archive, ArrowRight, RotateCcw } from 'lucide-react';
-import { Header, Links } from '../layout/Header';
+import { Check, FolderOpen, RotateCcw } from 'lucide-react';
+import { Header } from '../layout/Header';
 import { Hero, SelectPhotos } from './Hero';
 import { Logo } from '../brand/Logo';
-import { Trip, Workflow, Tools, Uses, Comparison } from './Samples';
+import { groups, folders } from '@/features/album';
+import { Trip, Credits, Stack, Photo } from './Samples';
+import { Workflow } from './Workflow';
 import { replayIntro } from '@/animation/intro';
+import { sound } from '@/audio/soundEngine';
+import { useSession } from '@/store/session';
 
 const questions = [
   [
-    'Do my photos leave my device?',
-    'Converged reads your selection in this browser and runs the organiser here. It downloads the tools it needs without uploading your photos or their details.',
+    'Will anything change in my camera roll?',
+    'No. Converged reads the files you choose and puts copies in your ZIP. Moving or excluding a photo here leaves the original in place.',
   ],
   [
-    'Will anything change in my original gallery?',
-    'No. Moving or excluding a photo changes the organised copy. Your original files stay where they are.',
+    'Which photo formats can I use?',
+    'Choose JPEG, PNG, WebP or AVIF files your browser can open. For HEIC, HEIF or another unsupported format, export a JPEG or PNG copy first.',
   ],
   [
-    'How are duplicates and similar photos handled?',
-    'Exact matches have identical file contents. Extra copies are excluded from the ZIP by default. Pick a different copy to keep or include them all. Similar photos are suggestions and stay in the download unless you exclude them.',
+    'Can I change where a photo goes?',
+    'Yes. Open a folder, select a photo and move it to another folder. Use the folder menu to rename it, or Undo to reverse a change.',
   ],
   [
-    'Can I change the suggested folders?',
-    'Yes. Create, rename or merge folders, change a cover or move individual photos. You can undo folder changes during the session.',
-  ],
-  [
-    'Which formats can I select?',
-    'Choose JPEG, PNG, WebP or AVIF files your browser can decode. Convert HEIC and HEIF photos to JPEG first.',
+    'What happens to duplicate photos?',
+    'By default, one copy of each identical file goes into the ZIP. Choose a different keeper in duplicate review or switch off “Leave duplicate copies out” before downloading. Similar shots stay in unless you exclude them.',
   ],
   [
     'Do I need an internet connection?',
-    'Connect to open the app and load the recognition model. If it can’t load, the organiser uses simpler image cues. The ZIP is built on your device.',
+    'Connect to load the app and download the sorting model. Processing runs on your device, but your browser may need to fetch those files again.',
   ],
   [
-    'Where do my folders go when I close the tab?',
-    'The temporary collection is cleared. Download your ZIP first, then look in the download location you chose in your browser.',
+    'Can I sort a large camera roll at once?',
+    'It depends on the memory and speed of your device. Start with a day or an album, especially on a phone, and save each ZIP before clearing the collection.',
+  ],
+  [
+    'Where do I find my folders afterwards?',
+    'Download your ZIP before closing or reloading the tab. Look in Downloads or the location you chose, then open it in Files on your phone or use Extract All on Windows. On a Mac, double-click the ZIP.',
   ],
 ];
-function Question({ question, index }: { question: string[]; index: number }) {
-  const [open, toggle] = useState(() => !index && matchMedia('(min-width: 901px)').matches);
+const adventure = folders[1];
+const raft = adventure.find((p) => p.id === 'hp-15')!;
+const strip = [
+  adventure.find((p) => p.id === 'hp-18')!,
+  raft,
+  adventure.find((p) => p.id === 'hp-51')!,
+  adventure.find((p) => p.id === 'hp-22')!,
+];
+const label = groups[raft.folder];
+function Retrieval() {
+  const [open, toggle] = useState(false);
+  const [current, pick] = useState<typeof raft>();
+  function change() {
+    sound.paper();
+    if (current) pick(undefined);
+    else toggle(!open);
+  }
   return (
-    <div className="question">
-      <button aria-expanded={open} aria-controls={'answer' + index} onClick={() => toggle(!open)}>
-        {question[0]}
-        <span aria-hidden="true">{open ? '−' : '+'}</span>
-      </button>
-      <div id={'answer' + index} aria-hidden={!open}>
-        <div>
-          <p>{question[1]}</p>
-        </div>
+    <section className="moment retrieve">
+      <div>
+        <h2>Where’s that rafting photo?</h2>
+        <p>You remember the river. You probably don’t remember the filename.</p>
+        <button onClick={change} aria-expanded={open}>
+          <FolderOpen />
+          {current ? 'Back to folder' : (open ? 'Close ' : 'Open ') + label}
+        </button>
       </div>
-    </div>
+      <div className="find">
+        {current ? (
+          <figure>
+            <Photo shot={current} full />
+            <figcaption>
+              <strong>Himachal / {label}</strong> · {current.caption}, {current.location}
+            </figcaption>
+          </figure>
+        ) : open ? (
+          <div className="unfold">
+            {strip.map((p) => (
+              <button
+                key={p.id}
+                aria-label={p.alt}
+                onClick={() => {
+                  pick(p);
+                  sound.tick();
+                }}
+              >
+                <Photo shot={p} />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <button className="stack-open" aria-label={'Browse ' + label} onClick={change}>
+            <Stack shots={[raft, strip[0], strip[2]]} />
+          </button>
+        )}
+      </div>
+    </section>
   );
 }
-
-export function Landing() {
+const pilots = ['hp-19', 'hp-18'].map((id) => adventure.find((p) => p.id === id)!);
+function Diptych() {
+  const [choice, set] = useState<'both' | 'choose' | number>('both');
+  const decide = (value: typeof choice, undo = false) => {
+    set(value);
+    sound.edit(undo);
+  };
   return (
-    <div id="top">
+    <section className="moment diptych">
+      <div>
+        <h2>Would you keep both?</h2>
+        <p>Two photos can look almost identical and still catch different moments.</p>
+        <div className="row choices">
+          <button aria-pressed={choice === 'both'} onClick={() => decide('both')}>
+            Keep both
+          </button>
+          {typeof choice === 'number' ? (
+            <button onClick={() => decide('both', true)}>
+              <RotateCcw />
+              Undo
+            </button>
+          ) : (
+            <button aria-pressed={choice === 'choose'} onClick={() => decide('choose')}>
+              Choose one
+            </button>
+          )}
+          <span role="status">
+            {choice === 'both' ? 'Both included' : choice === 'choose' ? 'Pick a photo' : '1 included'}
+          </span>
+        </div>
+        <small>
+          The ZIP leaves out extra copies of identical files by default. Different shots stay in unless you exclude
+          them.
+        </small>
+      </div>
+      <figure>
+        <div className="pair">
+          {pilots.map((p, i) => (
+            <button
+              aria-label={'Keep ' + p.alt}
+              key={p.id}
+              onClick={() => decide(i)}
+              aria-pressed={choice === 'both' || choice === i}
+            >
+              <Photo shot={p} />
+              {(choice === 'both' || choice === i) && <Check />}
+            </button>
+          ))}
+        </div>
+        <figcaption>Bir Billing · At the launch site and above the valley</figcaption>
+      </figure>
+    </section>
+  );
+}
+function Privacy() {
+  return (
+    <section className="privacy" id="privacy">
+      <svg viewBox="0 0 112 90" fill="none" stroke="currentColor" strokeLinecap="round" aria-hidden="true">
+        <rect x="3" y="6" width="106" height="78" rx="8" />
+        <path d="M3 23H109M13 15h1m6 0h1m6 0h1" />
+        <g transform="rotate(-7 56 54)">
+          <rect x="31" y="34" width="50" height="39" rx="4" />
+          <circle cx="67" cy="45" r="4" />
+          <path d="M31 63l16-16 14 15 7-7 13 14" />
+        </g>
+      </svg>
+      <div>
+        <h2>Your photos stay on your device.</h2>
+        <p>Converged does the sorting in your browser. You choose what to download.</p>
+        <details>
+          <summary>See how your files are handled</summary>
+          <p>
+            Your browser downloads a vision model from this site. It reads the photos you select locally and keeps the
+            collection, previews and edits in this tab. Use Clear collection to remove them, or reload or close the tab.
+          </p>
+          <p>
+            Saved ZIPs stay on your device. Your browser may cache the app and model and remember your sound preference.
+            This tab remembers whether you’ve seen the intro.
+          </p>
+        </details>
+      </div>
+    </section>
+  );
+}
+export function Landing() {
+  const replay = useSession((s) => !s.reducedMotion);
+  const paused = useSession((s) => s.reducedMotion || !s.animate);
+  return (
+    <div id="top" data-paused={paused}>
       <Header />
       <main id="main-content" tabIndex={-1}>
         <Hero />
         <div className="below">
           <Trip />
           <Workflow />
-          <Tools />
-          <Uses />
-          <Comparison />
-          <section className="grid split privacy" id="privacy">
-            <h2>What happens to your photos?</h2>
-            <div>
-              <div className="route">
-                <span>
-                  <Images />
-                  Your files
-                </span>
-                <ArrowRight />
-                <span>
-                  <Cpu />
-                  This device
-                </span>
-                <ArrowRight />
-                <span>
-                  <Archive />
-                  Organised ZIP
-                </span>
-              </div>
-              <p>
-                Converged sorts the files you choose in this tab. Your browser downloads the recognition model when
-                needed. Save an organised copy before you close the tab or clear your collection.
-              </p>
-              <details>
-                <summary>Privacy and storage details</summary>
-                <p>
-                  Local workers read each file and any available capture date, camera or location data. Previews, file
-                  names, fingerprints, visual features and edits stay in memory. Converged doesn’t send them to a server
-                  or store a photo library in your browser.
-                </p>
-                <p>
-                  Clearing the collection releases previews and session data. Closing the tab ends the session. Your
-                  browser may cache the app, sample images and model. A tab session flag remembers the intro.
-                </p>
-                <p>
-                  The ZIP contains copies with original quality and metadata by default. You can strip JPEG metadata on
-                  export. Supported browsers can also save copies directly to a new folder. Converged doesn’t edit the
-                  originals or remove your downloads.
-                </p>
+          <Retrieval />
+          <Diptych />
+          <Privacy />
+          <section id="faq">
+            <small>FAQ</small>
+            <h2>Before you choose your photos</h2>
+            {questions.map(([q, a]) => (
+              <details key={q}>
+                <summary>{q}</summary>
+                <p>{a}</p>
               </details>
-            </div>
+            ))}
           </section>
-          <section className="grid split" id="faq">
-            <h2>Before you begin</h2>
-            <div>
-              {questions.map((q, i) => (
-                <Question key={i} question={q} index={i} />
-              ))}
-            </div>
+          <section className="close-invite">
+            <h2>
+              Less Searching, <span>More Remembering</span>
+            </h2>
+            <SelectPhotos />
           </section>
         </div>
-        <section className="closing">
-          <h2>Less searching. More remembering.</h2>
-          <SelectPhotos />
-        </section>
       </main>
       <footer className="base">
+        <a href="#top">
+          <Logo />
+        </a>
         <div>
-          <div>
-            <a href="#top">
-              <Logo />
-            </a>
-            <p>Organise your photos on your device.</p>
-          </div>
-          <nav aria-label="Footer">
-            <Links />
-          </nav>
-        </div>
-        <div>
-          <small>© {new Date().getFullYear()} Converged</small>
-          <button className="text replay-intro" onClick={replayIntro}>
-            <RotateCcw />
-            Replay intro
-          </button>
+          <a href="#privacy">Privacy</a>
+          <a href="#faq">FAQ</a>
+          <Credits />
+          {replay && (
+            <button className="text replay-intro" onClick={replayIntro}>
+              <RotateCcw />
+              Replay intro
+            </button>
+          )}
         </div>
       </footer>
     </div>
