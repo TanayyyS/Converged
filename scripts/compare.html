@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>converged | Local film comparison</title>
+  <style>
+    body {
+      margin: 3vw;
+      background: #101010;
+      color: #f4f1eb;
+      font: 17px system-ui;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin: 22px auto;
+    }
+    video {
+      width: 100%;
+      aspect-ratio: 1918/1052;
+    }
+    input {
+      accent-color: #f6a468;
+    }
+    input[type='range'] {
+      width: 100%;
+    }
+    button,
+    select {
+      font: inherit;
+      padding: 8px;
+    }
+    output {
+      margin-left: 1em;
+    }
+  </style>
+  <label>Choose the local 11-second reference <input id="pick" type="file" accept="video/mp4" /></label>
+  <main>
+    <div>Reference<video muted playsinline id="reference"></video></div>
+    <div>App film<video id="film" muted playsinline src="/bend.mp4"></video></div>
+  </main>
+  <input type="range" id="seek" aria-label="Film frame" min="0" max="329" value="0" />
+  <button id="play">Play / pause</button>
+  <select id="speed" aria-label="Playback rate">
+    <option>1</option>
+    <option>0.5</option>
+    <option>0.25</option>
+  </select>
+  <output id="position">Frame 0</output>
+  <script type="module">
+    const [original, app] = document.querySelectorAll('video');
+    const find = (id) => document.getElementById(id);
+    let file;
+    function stop() {
+      original.pause();
+      app.pause();
+    }
+    function seek(frame) {
+      stop();
+      for (const v of [original, app]) if (v.src) v.currentTime = (frame + 0.1) / 30;
+      read(frame);
+    }
+    function read(frame) {
+      find('seek').value = frame;
+      find('position').textContent = 'Frame ' + frame + ' / 329 · ' + (frame / 30).toFixed(4) + ' s';
+    }
+    find('pick').onchange = (e) => {
+      if (!e.target.files.length) return;
+      if (file) URL.revokeObjectURL(file);
+      file = URL.createObjectURL(e.target.files[0]);
+      original.src = file;
+      original.onloadedmetadata = () => seek(0);
+    };
+    find('speed').onchange = (e) => {
+      app.playbackRate = original.playbackRate = Number(e.target.value);
+    };
+    find('seek').oninput = (e) => seek(Number(e.target.value));
+    find('play').onclick = () => {
+      if (!app.paused) return stop();
+      if (app.ended) seek(0);
+      if (file) original.play();
+      app.play();
+    };
+    function sync() {
+      if (!app.paused) {
+        read(Math.min(329, Math.floor(app.currentTime * 30)));
+        if (file && !original.seeking && Math.abs(original.currentTime - app.currentTime) > 1 / 30)
+          original.currentTime = app.currentTime;
+      }
+      requestAnimationFrame(sync);
+    }
+    app.onended = () => {
+      stop();
+      read(329);
+    };
+    window.onpagehide = () => {
+      if (file) URL.revokeObjectURL(file);
+    };
+    sync();
+  </script>
+</html>

@@ -12,7 +12,11 @@ export function useSoundToggle(): { soundOn: boolean; toggleSound: () => void } 
   const toggleSound = useCallback(() => {
     const next = !useSession.getState().soundOn;
     useSession.getState().toggleSound();
-    void sound.setEnabled(next);
+    void sound.setEnabled(next).then((ok) => {
+      if (ok) return;
+      useSession.setState({ soundOn: false });
+      useSession.getState().pushToast({ tone: 'warning', title: 'Sound unavailable in this browser' });
+    });
   }, []);
   return { soundOn, toggleSound };
 }

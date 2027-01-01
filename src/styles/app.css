@@ -1,3 +1,15 @@
+.leave svg {
+  display: none;
+}
+@media (max-width: 899px) {
+  .leave svg {
+    display: block;
+  }
+  .workspace-top .leave.text {
+    display: flex;
+    width: 44px;
+  }
+}
 .workspace-top .row {
   gap: 8px;
 }
@@ -679,7 +691,7 @@ p + .gallery-tools {
 }
 @media (max-width: 899px) {
   .workspace-top .brand > span,
-  .leave.text {
+  .leave.text span {
     display: none;
   }
   .workspace-top .wrap {

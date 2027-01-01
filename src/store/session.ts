@@ -45,6 +45,7 @@ export type KeeperSnapshot = {
 export type SessionState = {
   stage: Stage;
   lastExport: string | null;
+  flightIds: string[];
   compactWaves: boolean;
   waveIndex: number;
   skipMotion: boolean;
@@ -165,6 +166,7 @@ function applyKeeperSnapshot(
 export const useSession = create<SessionState>((set) => ({
   stage: 'landing',
   lastExport: null,
+  flightIds: [],
   compactWaves: false,
   waveIndex: 0,
   skipMotion: false,
@@ -214,6 +216,7 @@ export const useSession = create<SessionState>((set) => ({
     set({
       stage: 'landing',
       lastExport: null,
+      flightIds: [],
       compactWaves: false,
       waveIndex: 0,
       skipMotion: false,

@@ -1,172 +1,243 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check, Folder, FolderOpen, RotateCcw, Archive, ChevronDown, Undo2, ArrowRight } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Folder, FolderOpen, RotateCcw, Maximize2 } from 'lucide-react';
+import { groups, folders, album } from '@/features/album';
+import { Modal } from '../ui/Modal';
 import { useSession } from '@/store/session';
-import { pluralize } from '@/utilities/format';
+import { sound } from '@/audio/soundEngine';
 
-const groups = ['Nature & Landscapes', 'People & Portraits', 'Food & Drinks', 'Streets & Cities'];
-const trip = [
-  ['trip', 0, 'The road between the hills'],
-  ['portrait-01', 1, 'Portrait in daylight'],
-  ['coffee-01', 2, 'Coffee stop'],
-  ['mountains-02', 0, 'Snow on the ridge'],
-  ['friends', 1, 'Friends on the hillside'],
-  ['city-02', 3, 'Traffic in town'],
-  ['landscape-01', 0, 'Mist in the valley'],
-  ['food-02', 2, 'Breakfast bowl'],
-  ['evening', 3, 'Street lights after dark'],
-  ['food-01', 2, 'Dinner together'],
-  ['portrait-02', 1, 'Portrait before dinner'],
-  ['mountains-01', 0, 'Mountain peaks'],
-] as const;
-const folders = groups.map((_, i) => trip.filter((shot) => shot[1] === i));
-function Photo({ id }: { id: string }) {
-  return <img src={'/demo/' + id + (id === 'screenshot-01' ? '.png' : '.jpg')} alt="" loading="lazy" />;
+type Shot = (typeof album)[number];
+export function Photo({ shot, full = false }: { shot: Shot; full?: boolean }) {
+  const base = '/diary/' + shot.id;
+  return (
+    <img
+      loading={full ? 'eager' : 'lazy'}
+      decoding="async"
+      width={shot.width}
+      height={shot.height}
+      style={{ objectPosition: shot.focus }}
+      alt={full ? shot.alt : ''}
+      src={base + (full ? '' : '-sm') + '.webp'}
+    />
+  );
 }
-function Stack({ items }: { items: string[] }) {
+export function Stack({ shots }: { shots: Shot[] }) {
   return (
     <span className="prints">
-      {items.slice(0, 3).map((id) => (
-        <Photo key={id} id={id} />
+      {shots.slice(0, 3).map((p) => (
+        <Photo key={p.id} shot={p} />
       ))}
     </span>
   );
 }
-
+function Credit({ shot }: { shot: Shot }) {
+  return (
+    <div className="credit">
+      <a href={shot.source} target="_blank" rel="noreferrer">
+        {shot.title}
+      </a>{' '}
+      · {shot.creator} ·{' '}
+      <a href={shot.license} target="_blank" rel="noreferrer">
+        {shot.credit.slice(shot.creator.length + 3)}
+      </a>
+    </div>
+  );
+}
+export function Credits() {
+  const [open, set] = useState(false);
+  return (
+    <>
+      <button className="text" onClick={() => set(true)}>
+        Photo credits
+      </button>
+      {open && (
+        <Modal title="Himachal photo credits" onClose={() => set(false)}>
+          <p>
+            Curated from Wikimedia Commons. We resized the photos for the web and cropped the grid previews. Each
+            display copy retains the licence linked below.
+          </p>
+          <ol>
+            {album.map((p) => (
+              <li key={p.id}>
+                <Credit shot={p} />
+              </li>
+            ))}
+          </ol>
+        </Modal>
+      )}
+    </>
+  );
+}
+function useSheetSize() {
+  const [size, set] = useState(() => (innerWidth <= 800 ? 9 : 12));
+  useEffect(() => {
+    const query = matchMedia('(max-width:800px)');
+    const resize = () => set(query.matches ? 9 : 12);
+    query.addEventListener('change', resize);
+    return () => query.removeEventListener('change', resize);
+  }, []);
+  return size;
+}
 export function Trip() {
-  const [chosen, pick] = useState(0),
-    [after, setAfter] = useState(true),
-    [round, replay] = useState(0);
-  const [covers, setCovers] = useState<string[]>([]);
-  const selected = trip[chosen],
-    active = selected[1];
-  const board = useRef<HTMLDivElement>(null),
-    line = useRef<SVGPathElement>(null),
-    interacted = useRef(false);
-  const swept = useRef(false);
+  const size = useSheetSize();
+  const [index, select] = useState(0);
+  const [start, setStart] = useState(0);
+  const [view, show] = useState(false);
+  const [folder, inspect] = useState(-1);
+  const [serial, bump] = useState(0);
   const paused = useSession((s) => s.reducedMotion || !s.animate);
+  const board = useRef<HTMLDivElement>(null),
+    line = useRef<SVGPathElement>(null);
+  const timers = useRef<number[]>([]);
+  const touch = useRef(0);
+  const cancel = () => {
+    timers.current.forEach(clearTimeout);
+    timers.current = [];
+  };
+  useEffect(() => cancel, []);
   useEffect(() => {
-    if (paused || swept.current || interacted.current || !('IntersectionObserver' in window)) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && !interacted.current) {
-          swept.current = true;
-          observer.disconnect();
-          replay((r) => r + 1);
-        }
-      },
-      { threshold: 0.32 },
-    );
-    observer.observe(board.current!);
-    return () => observer.disconnect();
+    if (paused) cancel();
   }, [paused]);
-  useEffect(() => {
-    if (!round || paused || interacted.current) return;
-    const steps = [0, 1, 2, 5];
-    interacted.current = false;
-    const timers = steps.map((id, i) =>
-      window.setTimeout(() => {
-        if (!interacted.current) {
-          setAfter(true);
-          pick(id);
-        }
-      }, i * 720),
-    );
-    return () => timers.forEach(clearTimeout);
-  }, [round, paused]);
+  const page = Math.floor((index >= 0 ? index : start) / size) * size;
+  const sheet = album.slice(page, page + size);
+  const active = album[index];
+  const route = (i: number) => {
+    select(i);
+    setStart(Math.max(0, i));
+    bump((n) => n + 1);
+    if (paused && i >= 0) sound.paper();
+  };
+  function choose(i: number) {
+    cancel();
+    route(i);
+  }
+  const turn = (n: number) => {
+    const next = page + n * size;
+    if (next < 0 || next >= album.length) return;
+    cancel();
+    setStart(next);
+    select(index === -1 ? -1 : next);
+  };
+  const replay = () => {
+    cancel();
+    if (paused) {
+      route(page);
+      return;
+    }
+    const path = Array.from(new Set([0, Math.floor(sheet.length / 2), sheet.length - 1]));
+    route(page + path[0]);
+    timers.current = path.slice(1).map((n, i) => window.setTimeout(() => route(page + n), 900 * (i + 1)));
+  };
   useLayoutEffect(() => {
-    if (!after || paused || (!round && !interacted.current)) return;
+    if (!active || paused || !serial) return;
     const parent = board.current!,
-      from = parent.querySelector('[aria-pressed=true]')!,
-      to = parent.querySelector('.selected .prints')!;
-    const path = line.current!;
-    const bounds = parent.getBoundingClientRect(),
-      a = from.getBoundingClientRect(),
-      b = to.getBoundingClientRect();
-    const vertical = innerWidth <= 800;
-    const x = (vertical ? a.left + a.width / 2 : a.right) - bounds.x,
-      y = (vertical ? a.bottom : a.top + a.height / 2) - bounds.y;
-    const X = b.left + b.width * 0.35 - bounds.x,
-      Y = b.top + b.height * 0.5 - bounds.y;
-    const m = (x + X) / 2,
-      n = (y + Y) / 2;
-    path.setAttribute(
-      'd',
-      vertical
-        ? 'M' + x + ' ' + y + ' C' + x + ' ' + n + ' ' + X + ' ' + n + ' ' + X + ' ' + Y
-        : 'M' + x + ' ' + y + ' C' + m + ' ' + y + ' ' + m + ' ' + Y + ' ' + X + ' ' + Y,
-    );
+      path = line.current!;
+    const measure = () => {
+      const from = parent.querySelector('.roll [aria-pressed=true]')!;
+      const to = parent.querySelector(size === 9 ? '.receipt .prints' : '.selected .prints')!;
+      if (!from || !to) return;
+      const bounds = parent.getBoundingClientRect(),
+        a = from.getBoundingClientRect(),
+        b = to.getBoundingClientRect();
+      const vertical = size === 9;
+      const x = (vertical ? a.left + a.width / 2 : a.right) - bounds.left;
+      const y = (vertical ? a.bottom : a.top + a.height / 2) - bounds.top;
+      const X = b.left + b.width * 0.35 - bounds.left,
+        Y = b.top + b.height * 0.5 - bounds.top;
+      const m = (x + X) / 2,
+        n = (y + Y) / 2;
+      path.setAttribute(
+        'd',
+        vertical ? `M${x} ${y} C${x} ${n} ${X} ${n} ${X} ${Y}` : `M${x} ${y} C${m} ${y} ${m} ${Y} ${X} ${Y}`,
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(parent);
     const anim = path.animate(
       [
         { strokeDashoffset: 1, opacity: 1 },
-        { strokeDashoffset: 0, opacity: 1, offset: 0.65 },
+        { strokeDashoffset: 0, opacity: 1, offset: 0.73 },
         { strokeDashoffset: 0, opacity: 0 },
       ],
-      { duration: 520 },
+      { duration: 650 },
     );
-    return () => anim.cancel();
-  }, [chosen, after, paused, round]);
-  function choose(id: number) {
-    interacted.current = true;
-    pick(id);
-    setAfter(true);
-    const [name, group] = trip[id];
-    setCovers((old) => {
-      const next = old.slice();
-      next[group] = name;
-      return next;
-    });
-  }
+    const arrival = setTimeout(() => {
+      sound.paper();
+      parent
+        .querySelector('.selected .prints')
+        ?.animate([{ translate: '0 -3px' }, { translate: '0 0' }], { duration: 190 });
+    }, 480);
+    return () => {
+      anim.cancel();
+      clearTimeout(arrival);
+      observer.disconnect();
+    };
+  }, [active, paused, serial, size]);
+  const mates = active ? folders[active.folder] : [];
+  const inspectList = folder < 0 ? album : folders[folder];
+  const [viewerIndex, setViewer] = useState(0);
+  const current = inspectList[viewerIndex];
+  const move = (by: number) => setViewer((viewerIndex + by + inspectList.length) % inspectList.length);
+  const close = () => {
+    show(false);
+    inspect(-1);
+  };
   return (
-    <section id="example">
+    <section
+      id="example"
+      onPointerDown={cancel}
+      onKeyDown={(e) => {
+        cancel();
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          const by = e.key === 'ArrowRight' ? 1 : -1;
+          if (view) move(by);
+          else if (folder < 0) turn(by);
+        }
+      }}
+    >
       <div className="section-heading">
         <div>
-          <h2>One trip. {['One', 'Two', 'Three', 'Four'][folders.length - 1] ?? folders.length} folders.</h2>
-          <p>Pick a photo to see where it lands.</p>
+          <h2>Himachal, in {album.length} photos.</h2>
+          <p>Pick a photo and follow it to its folder.</p>
         </div>
-        <div className="sample-controls">
-          <small>Sample trip · Himachal Pradesh</small>
+        <div className="tools">
+          <small>Sample photo diary · Himachal Pradesh</small>
           <div className="row">
-            <div className="segment">
-              {['Before', 'After'].map((label, i) => (
-                <button
-                  key={label}
-                  aria-pressed={after === !!i}
-                  onClick={() => {
-                    interacted.current = true;
-                    setAfter(!!i);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
+            <div className="switcher">
+              <button
+                aria-pressed={!active}
+                onClick={() => {
+                  cancel();
+                  select(-1);
+                  setStart(page);
+                }}
+              >
+                Before
+              </button>
+              <button aria-pressed={!!active} onClick={() => choose(active ? index : page)}>
+                After
+              </button>
             </div>
-            <button
-              className="text"
-              onClick={() => {
-                interacted.current = false;
-                setCovers([]);
-                pick(0);
-                setAfter(true);
-                replay((r) => r + 1);
-              }}
-            >
+            <button className="text" onClick={replay}>
               <RotateCcw />
               Replay
             </button>
           </div>
         </div>
       </div>
-      <div className={'grid trip' + (after ? '' : ' before')} ref={board}>
-        <div className="roll">
-          {trip.map(([id, index, alt], i) => (
-            <button
-              key={id}
-              aria-label={alt + ' → ' + groups[index]}
-              aria-pressed={after && chosen === i}
-              onClick={() => choose(i)}
-            >
-              <Photo id={id} />
-              {after && chosen === i && (
+      <div className="grid trip" ref={board}>
+        <div
+          className="roll"
+          onTouchStart={(e) => (touch.current = e.touches[0].clientX)}
+          onTouchEnd={(e) => {
+            const delta = e.changedTouches[0].clientX - touch.current;
+            if (Math.abs(delta) > 60) turn(-Math.sign(delta));
+          }}
+        >
+          {sheet.map((p, i) => (
+            <button key={p.id} aria-pressed={active === p} aria-label={p.alt} onClick={() => choose(page + i)}>
+              <Photo shot={p} />
+              {active === p && (
                 <span>
                   <Check />
                 </span>
@@ -174,290 +245,128 @@ export function Trip() {
             </button>
           ))}
         </div>
-        <div className="outputs" aria-live="polite">
-          {after ? (
-            folders.map((shots, i) => {
-              const cover = active === i ? selected[0] : (covers[i] ?? shots[0][0]);
-              return (
-                <div key={i} className={active === i ? 'selected' : ''}>
-                  <Stack items={[cover, ...shots.map((s) => s[0]).filter((n) => n !== cover)]} />
-                  <div>
-                    <strong>{groups[i]}</strong>
-                    <small>{pluralize(shots.length, 'photo')}</small>
-                  </div>
-                  {active === i ? <FolderOpen /> : <Folder />}
-                </div>
-              );
-            })
+        <div className="receipt" role="status">
+          {active ? (
+            <>
+              <Stack shots={[active]} />
+              <span>
+                Photo {index + 1} of {album.length} · {groups[active.folder]} · {mates.length} photos
+                <span className="sr">{active.alt}</span>
+              </span>
+            </>
           ) : (
-            <div className="unsorted">
-              <Stack items={trip.slice(0, 3).map((s) => s[0])} />
-              <div>
-                <strong>Camera roll</strong>
-                <small>{trip.length} photos together</small>
-              </div>
-            </div>
+            'Choose a photo to see its folder.'
           )}
+        </div>
+        <div className="outputs">
+          {folders.map((shots, i) => {
+            const selected = active?.folder === i;
+            return (
+              <button
+                key={i}
+                className={selected ? 'selected' : ''}
+                aria-pressed={selected}
+                onClick={() => {
+                  cancel();
+                  inspect(i);
+                }}
+              >
+                <Stack shots={selected ? [active, ...shots.filter((p) => p !== active)] : shots} />
+                <span>
+                  <strong>{groups[i]}</strong>
+                  <small>{shots.length} photos</small>
+                </span>
+                {selected ? <FolderOpen /> : <Folder />}
+              </button>
+            );
+          })}
         </div>
         <svg className="trace" aria-hidden="true">
           <path ref={line} pathLength="1" strokeDasharray="1" opacity="0" />
         </svg>
       </div>
-    </section>
-  );
-}
-
-const steps = [
-  ['Select photos', 'Choose a few favourites or a whole trip.'],
-  ['Organise automatically', 'Converged suggests folders and finds duplicate files.'],
-  ['Review the details', 'Move a photo or choose which copies to keep.'],
-  ['Download your folders', 'Save an organised ZIP and keep your originals.'],
-];
-export function Workflow() {
-  return (
-    <section id="how" className="grid split">
-      <div>
-        <h2>Choose the photos. We’ll group them.</h2>
-        <p>Start with a handful of shots. You can always add more before you sort.</p>
+      <div className="sheet-nav between">
+        <div className="row">
+          <button className="icon" aria-label="Previous sheet" disabled={!page} onClick={() => turn(-1)}>
+            <ChevronLeft />
+          </button>
+          {page + 1}–{page + sheet.length} of {album.length}
+          <button
+            className="icon"
+            aria-label="Next sheet"
+            disabled={page + size >= album.length}
+            onClick={() => turn(1)}
+          >
+            <ChevronRight />
+          </button>
+        </div>
+        <button
+          className="text"
+          disabled={!active}
+          onClick={() => {
+            cancel();
+            setViewer(index);
+            show(true);
+          }}
+        >
+          <Maximize2 /> View photo
+        </button>
       </div>
-      <ol>
-        {steps.map(([title, copy], i) => (
-          <li key={title}>
-            <span>0{i + 1}</span>
-            <div>
-              <h3>{title}</h3>
-              <p>{copy}</p>
+      {(view || folder >= 0) && (
+        <Modal
+          onClose={close}
+          title={view ? current.caption : groups[folder]}
+          eyebrow={view ? current.location : 'Himachal'}
+          size="lg"
+        >
+          {view ? (
+            <div className="viewer">
+              <Photo shot={current} full />
+              <Credit shot={current} />
             </div>
-            <div className={'mini step' + i} aria-hidden="true">
-              {i === 0 &&
-                ['mountains-01', 'friends', 'coffee-01', 'mountains-02'].map((id) => <Photo key={id} id={id} />)}
-              {i === 1 && (
-                <>
-                  <Stack items={['mountains-01', 'mountains-02']} />
-                  <Stack items={['coffee-01', 'food-01']} />
-                </>
-              )}
-              {i === 2 && (
-                <>
-                  <Photo id="mountains-01" />
-                  <Photo id="mountains-01" />
-                  <Check />
-                </>
-              )}
-              {i === 3 && (
-                <>
-                  <span>
-                    <Archive />
-                    Trip.zip
-                  </span>
-                  <span>
-                    <Folder />
-                    Nature &amp; Landscapes
-                  </span>
-                </>
-              )}
+          ) : (
+            <div className="members">
+              {inspectList.map((p, i) => (
+                <button
+                  key={p.id}
+                  aria-label={p.alt}
+                  onClick={() => {
+                    setViewer(i);
+                    show(true);
+                  }}
+                >
+                  <Photo shot={p} />
+                </button>
+              ))}
             </div>
-          </li>
-        ))}
-      </ol>
-    </section>
-  );
-}
-
-export function Tools() {
-  const [exclude, setExclude] = useState(false),
-    [moved, move] = useState(-1),
-    [cover, setCover] = useState(0);
-  const [name, rename] = useState(groups[0]);
-  const names = [name.trim() || groups[0], ...groups.slice(1)];
-  const counts = folders.map((f, i) => f.length + Number(moved === i) - Number(i === 2));
-  const total = trip.length + Number(!exclude);
-  return (
-    <section className="features">
-      <h2>You decide what stays.</h2>
-      <p>Try edits on the {trip.length} trip photos and one extra copy. Watch the ZIP preview update.</p>
-      <div className="grid tools">
-        <article>
-          <h3>Spot duplicates.</h3>
-          <div className="pairs">
-            <div>
-              <div className="pair">
-                <Photo id="mountains-01" />
-                <span className={exclude ? 'omitted' : ''}>
-                  <Photo id="mountains-01" />
-                </span>
-              </div>
-              <strong>Exact copy</strong>
-              <button className="text" aria-pressed={exclude} onClick={() => setExclude(!exclude)}>
-                {exclude ? <Undo2 /> : <Check />}
-                {exclude ? 'Restore copy' : 'Exclude copy'}
+          )}
+          {view && (
+            <div className="between">
+              <button className="icon" aria-label="Previous photo" onClick={() => move(-1)}>
+                <ChevronLeft />
               </button>
-            </div>
-            <div>
-              <div className="pair">
-                <Photo id="mountains-02" />
-                <Photo id="mountains-01" />
-              </div>
-              <strong>Similar subjects</strong>
-              <small>Review separately. Both stay.</small>
-            </div>
-          </div>
-        </article>
-        <article>
-          <h3>Fix a suggestion.</h3>
-          <div className="sample-move">
-            <Photo id="coffee-01" />
-            <div>
-              <small>coffee-01.jpg</small>
-              <select aria-label="Move sample photo" value={moved} onChange={(e) => move(+e.target.value)}>
-                <option value={-1}>Needs review</option>
-                {names.map((n, i) => (
-                  <option value={i} key={i}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-              {moved >= 0 ? (
-                <button className="text" onClick={() => move(-1)}>
-                  <Undo2 />
-                  Undo move
+              {folder >= 0 ? (
+                <button className="text" onClick={() => show(false)}>
+                  Back to folder
                 </button>
               ) : (
-                <p>Choose a folder for this café stop.</p>
+                <button
+                  className="text"
+                  onClick={() => {
+                    close();
+                    choose(viewerIndex);
+                  }}
+                >
+                  Show in diary
+                </button>
               )}
-            </div>
-          </div>
-        </article>
-        <article>
-          <h3>Make folders yours.</h3>
-          <label className="sample-name">
-            <Folder />
-            <input
-              aria-label="Sample folder name"
-              maxLength={45}
-              onChange={(e) => rename(e.target.value)}
-              onBlur={() => rename(names[0])}
-              value={name}
-            />
-          </label>
-          <span className="cover-label">Choose a cover</span>
-          <div className="covers">
-            {folders[0].map(([id, , alt], i) => (
-              <button key={id} aria-label={'Cover with ' + alt} aria-pressed={cover === i} onClick={() => setCover(i)}>
-                <Photo id={id} />
-                {cover === i && <Check />}
+              <button className="icon" aria-label="Next photo" onClick={() => move(1)}>
+                <ChevronRight />
               </button>
-            ))}
-          </div>
-        </article>
-        <article>
-          <h3>Know what you’ll download.</h3>
-          <details className="sample-zip" open>
-            <summary>
-              <Archive />
-              Himachal.zip <small aria-live="polite">{total} files</small>
-              <ChevronDown />
-            </summary>
-            {names.map((n, i) => (
-              <div key={i}>
-                <Photo id={folders[i][i === 0 ? cover : i === 2 && moved !== 2 ? 1 : 0][0]} />
-                {n}
-                <small>{pluralize(counts[i], 'file')}</small>
-              </div>
-            ))}
-            {moved < 0 && (
-              <div>
-                <Folder />
-                Needs review<small>1 file</small>
-              </div>
-            )}
-            {!exclude && (
-              <div>
-                <Folder />
-                Duplicates<small>1 file</small>
-              </div>
-            )}
-          </details>
-        </article>
-      </div>
-    </section>
-  );
-}
-const uses = [
-  [
-    'Trips',
-    'Mountain views, portraits and food from one holiday.',
-    ['mountains-01', 'friends', 'coffee-01', 'trip'],
-    [groups[0], groups[1], groups[2]],
-  ],
-  [
-    'Celebrations',
-    'Keep group photographs together and compare similar shots before saving.',
-    ['party', 'friends', 'food-01', 'flower-01'],
-    ['Events & Celebrations', 'Group Photos', 'Food & Drinks'],
-  ],
-  [
-    'Everyday photos',
-    'Separate screenshots from personal photos, pets and work.',
-    ['screenshot-01', 'portrait-02', 'animal-01', 'study-01'],
-    ['Screenshots', 'People & Portraits', 'Animals & Pets'],
-  ],
-] as const;
-export function Uses() {
-  const [active, select] = useState(0);
-  const [, caption, images, titles] = uses[active];
-  return (
-    <section className="uses">
-      <div className="section-heading">
-        <h2>What’s in your camera roll?</h2>
-        <div className="segment">
-          {uses.map(([title], i) => (
-            <button key={i} aria-pressed={i === active} onClick={() => select(i)}>
-              {title}
-            </button>
-          ))}
-        </div>
-      </div>
-      <figure key={active}>
-        <div>
-          {images.map((id) => (
-            <Photo key={id} id={id} />
-          ))}
-        </div>
-        <figcaption aria-live="polite">
-          <p>{caption}</p>
-          <span>
-            <Folder />
-            {titles.join('  ·  ')}
-          </span>
-        </figcaption>
-      </figure>
-    </section>
-  );
-}
-export function Comparison() {
-  return (
-    <section className="grid split compare-work">
-      <h2>What gets automated?</h2>
-      <div>
-        <div>
-          <h3>Converged handles</h3>
-          <h3>You decide</h3>
-        </div>
-        {[
-          ['Suggests groups by subject', 'Adjust names and move photos'],
-          ['Flags identical files', 'Choose which copies to keep'],
-          ['Prepares the ZIP', 'Check the contents and download'],
-        ].map(([a, b]) => (
-          <div key={a}>
-            <span>{a}</span>
-            <span>
-              <ArrowRight />
-              {b}
-            </span>
-          </div>
-        ))}
-      </div>
+            </div>
+          )}
+        </Modal>
+      )}
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { sound } from '@/audio/soundEngine';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Download, FolderDown, Folder, ShieldCheck, X } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
@@ -115,9 +116,11 @@ export function ExportModal({ open, onClose }: Props) {
         setResult(summary);
         pushToast({ tone: 'success', title: 'Export written', detail: `${summary} Originals untouched.` });
       }
+      if(kind==='zip')sound.exportDone();
       useSession.setState({ lastExport: exportSnapshot(useSession.getState()) });
     } catch (err) {
       if (err instanceof ExportAbortedError || (err instanceof DOMException && err.name === 'AbortError')) {
+        sound.cancel();
         pushToast({
           tone: 'info',
           title: 'Export cancelled',

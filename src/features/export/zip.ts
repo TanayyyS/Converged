@@ -9,9 +9,16 @@
  *   • Directory: File System Access API writes each original straight into
  *     real nested folders — no archive, no full-collection memory spike.
  */
+
 import { Zip, ZipPassThrough } from 'fflate';
 import type { PhotoMeta, Preferences } from '@/types/photo';
 import { stripJpegMetadata, type ExportPlan } from './plan';
+
+async function demoCredits() {
+  const response = await fetch('/demo/ATTRIBUTION.md');
+  if (!response.ok) throw new Error('Sample photo credits are unavailable. Please retry.');
+  return new Uint8Array(await response.arrayBuffer());
+}
 
 export class ExportAbortedError extends Error {
   constructor() {
@@ -105,6 +112,11 @@ export async function buildZip(
       }
     }
     if (failure) throw failure;
+  }
+  if (plan.entries.some((entry) => photos[entry.photoId]?.isDemo)) {
+    const credit = new ZipPassThrough(plan.rootName + '/Photo credits.md');
+    zip.add(credit);
+    credit.push(await demoCredits(), true);
   }
   zip.end();
   await done;
@@ -219,6 +231,12 @@ export async function saveToDirectory(
     await writable.close();
     written++;
     bytesWritten += data.byteLength;
+  }
+  if (plan.entries.some((entry) => photos[entry.photoId]?.isDemo)) {
+    const handle = await collectionDir.getFileHandle('Photo credits.md', { create: true });
+    const file = await handle.createWritable();
+    await file.write(await demoCredits());
+    await file.close();
   }
   onProgress?.(plan.entries.length, plan.entries.length, 'Done');
   return { entries: written, bytes: bytesWritten };

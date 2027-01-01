@@ -6,7 +6,7 @@ export function Sound() {
     <button
       className="icon"
       title={soundOn ? 'Mute sound' : 'Enable sound'}
-      aria-label="Sound"
+      aria-label={soundOn ? 'Mute sound' : 'Enable sound'}
       aria-pressed={soundOn}
       onClick={toggleSound}
     >
